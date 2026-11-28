@@ -34,3 +34,5 @@ python3 tests/boot_emu.py tests/out/installed_disk.img
 make -s
 python3 tools/mkiso.py leacteos.bin tests/out/leacteos.iso
 python3 tests/boot_emu.py tests/out/leacteos.iso
+# the multiboot magic and info pointer must survive the segment setup in _start (loading AX used to destroy the magic)
+objdump -d leacteos.bin --start-address=0x100010 --stop-address=0x100060 | awk '/mov +%eax,%edi/{a=1} /mov +\$0x10,%ax/{if(!a){print "FAIL: EAX clobbered before it is saved"; exit 1}} /push +%edi/{p=1} END{if(!p){print "FAIL: magic not pushed"; exit 1} print "entry: magic kept (ok)"}'

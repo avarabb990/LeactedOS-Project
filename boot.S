@@ -13,6 +13,8 @@
 .global _start
 _start:
     cli
+    mov %eax, %edi           /* keep the multiboot magic and info pointer: loading segments below overwrites AX */
+    mov %ebx, %esi
     lgdt gdt_desc            /* our own flat segments, so we do not depend on the loader's */
     ljmp $0x08, $1f
 1:  mov $0x10, %ax
@@ -23,8 +25,8 @@ _start:
     mov %ax, %ss
     mov $stack_top, %esp
     cld
-    push %ebx            /* multiboot info */
-    push %eax            /* multiboot magic */
+    push %esi            /* multiboot info */
+    push %edi            /* multiboot magic */
     call kernel_main
 1:  cli
     hlt

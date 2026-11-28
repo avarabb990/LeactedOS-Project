@@ -1,3 +1,4 @@
+#include <sys/mman.h>
 /* Host-side test harness: runs the OS logic on a PC, renders frames to PPM. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1125,6 +1126,28 @@ int main(void) {
     rec_click(RB_X + 10, 120 + 56 + 10); assert(!rec_active && cmd_mode); tclear(); cmd("recovery"); assert(rec_active && !cmd_mode);
     rec_click(RB_X + 10, 120 + 112 + 10); assert(!rec_active && !recovery_mode);                              /* Continue: back to the normal start */
     for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    }
+    /* reinstalling over an existing install (booted from the CD with the disk attached) */
+    {
+    assert(fs_install(0));
+    is_root = 1; cmd("rm -ry SYSTEM"); is_root = 0;
+    memset(fsdir, 0, sizeof fsdir); fs_on_disk = 0; drive_probe(0); fs_check(); fs_load();                 /* "reboot" into the CD session */
+    assert(fs_on_disk && !sys_dir());
+    assert(fs_install(0));
+    { u8 sec[512]; ata_read(0, 8, 1, sec); assert(!memcmp(sec + 4, "LST2", 4)); ata_read(0, 16, 1, sec); assert(!memcmp(sec, "\x02\xB0\xAD\x1B", 4)); }
+    memset(fsdir, 0, sizeof fsdir); fs_load(); assert(sys_dir() && fs_find_in(sys_dir(), "LOADER.SYS") >= 0);
+    { u8 sec[512]; ata_read(0, 8, 1, sec); assert(!memcmp(sec + 4, "LST2", 4)); }
+    }
+    /* boot menu -> kernel command line "recovery" (the kernel parses the multiboot command line) */
+    {
+    char *cl = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0); assert(cl != MAP_FAILED);
+    static u32 mb[24]; strcpy(cl, "recovery"); mb[0] = 0x205; mb[4] = (u32)(unsigned long)cl;
+    assert(fs_install(0));
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    rec_active = recovery_mode = 0; cmd_mode = 0; setup_active = 0; lg_active = 0; safe_mode = 0;
+    os_init(0x2BADB002, mb);
+    assert(recovery_mode && rec_active && !setup_active && !wins[A_TERM].open);
+    rec_active = recovery_mode = 0;
     }
     printf("ALL HOST TESTS PASSED\n");
     return 0;
