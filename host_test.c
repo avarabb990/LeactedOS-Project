@@ -1106,6 +1106,26 @@ int main(void) {
     sys_pass = 0; user_save();
     for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
     }
+    /* recovery: wreck an installed disk, then Automatic Repair */
+    {
+    assert(fs_install(0) && fs_on_disk);
+    is_root = 1; cmd("rm -ry SYSTEM"); assert(!sys_dir()); { u8 z[512]; ata_read(0, 16, 1, z); for (int i = 0; i < 512; i++) assert(!z[i]); ata_read(0, 8, 1, z); for (int i = 0; i < 512; i++) assert(!z[i]); }
+    is_root = 0;
+    u8 trash[512]; memset(trash, 0x5A, 512); ata_write(0, 0, 1, trash);                       /* and a damaged boot sector */
+    recovery_mode = 1; rec_start(); assert(rec_active); rec_draw(); ppm("t56_recovery.ppm");
+    rec_click(RB_X + 10, 130); assert(rec_page == 1 && rec_fixed == 4); rec_draw(); ppm("t57_repair.ppm");
+    int found = 0; for (int i = 0; i < rec_n; i++) if (strstr(rec_log[i], "Kernel (KERNEL.SYS): repaired")) found++; assert(found == 1);
+    { u8 sec[512], want[512], s2[4096]; sys_boot_sector(want, drv[0].sectors); ata_read(0, 0, 1, sec); assert(!memcmp(sec, want, 512));
+      sys_stage2(s2); for (int i = 0; i < 8; i++) { ata_read(0, 8 + i, 1, sec); assert(!memcmp(sec, s2 + i * 512, 512)); }
+      u8 *k = malloc(inst_ksecs() * 512); for (u32 f = 0; f < inst_ksecs(); f += 64) ata_read(0, 16 + f, (int)(inst_ksecs() - f > 64 ? 64 : inst_ksecs() - f), k + f * 512); assert(!memcmp(k, sys_img, sys_n)); free(k); }
+    assert(sys_dir() && fs_find_in(sys_dir(), "KERNEL.SYS") >= 0 && fs_find_in(sys_dir(), "LOADER.SYS") >= 0 && fs_find_in(sys_dir(), "BOOT.CFG") >= 0 && fs_find_in(sys_dir(), "STARTUP.CMD") >= 0);
+    memset(fsdir, 0, sizeof fsdir); fs_load(); assert(sys_dir() && fs_find_in(sys_dir(), "KERNEL.SYS") >= 0);       /* really on the disk */
+    tclear(); cmd("repair"); assert(term_has("Nothing needed fixing") && term_has("Boot sector: ok"));          /* a healthy disk is left alone */
+    rec_click(RB_X + 10, 130 + 0); rec_click(RB_X + 10, 400); assert(rec_page == 0);
+    rec_click(RB_X + 10, 120 + 56 + 10); assert(!rec_active && cmd_mode); tclear(); cmd("recovery"); assert(rec_active && !cmd_mode);
+    rec_click(RB_X + 10, 120 + 112 + 10); assert(!rec_active && !recovery_mode);                              /* Continue: back to the normal start */
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    }
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }

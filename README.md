@@ -102,3 +102,7 @@ A CPU exception (or the `crash` command) shows a blue screen with a sad face, "Y
 ## v16: login screen
 
 Setup can set a password (stored only as a hash in `SYSTEM\USER.CFG`). When one is set, boot shows a login screen with a grey profile picture and your user name. Terminal: `lock` locks the desktop, `passwd NEW` changes the password, `passwd` alone removes it. LeactedCmd (command-line mode) has no login yet. Forgot the password? Delete `SYSTEM\USER.CFG` from another OS/disk, or reinstall.
+
+## v17: Recovery
+
+Leact-Loader has a third entry, **LeactedOS Recovery** (also on the install CD). It opens a blue screen with **Automatic Repair**, **Command Prompt**, **Continue to LeactedOS** and **Restart PC**. Automatic Repair checks the installed disk (boot sector, `LOADER.SYS`, `KERNEL.SYS`, the SYSTEM folder and its files) and puts back anything missing or damaged using the running system as the source. In the command prompt, `repair` runs the same check and `recovery` returns to the blue screen. `BOOT.CFG` accepts `default=3`.

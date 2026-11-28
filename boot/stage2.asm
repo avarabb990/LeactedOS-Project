@@ -108,9 +108,12 @@ drawsel:                      ; the two entries, the selected one is shown inver
     test bp, bp
     jz .s
     mov si, m_entry1
+    cmp bp, 1
+    je .s
+    mov si, m_entry2
 .s: call str_at
     inc bp
-    cmp bp, 2
+    cmp bp, 3
     jb .e
     ret
 showcount:                    ; CL = seconds left, shown as two characters
@@ -248,12 +251,18 @@ menu:
     je .one
     cmp al, '2'
     je .two
+    cmp al, '3'
+    je .three
     jmp .wait
 .up:
-    mov byte [sel], 0
+    cmp byte [sel], 0
+    je .wait
+    dec byte [sel]
     jmp .redraw
 .down:
-    mov byte [sel], 1
+    cmp byte [sel], 2
+    jae .wait
+    inc byte [sel]
     jmp .redraw
 .safe:
     mov byte [safe], 1
@@ -263,6 +272,9 @@ menu:
     jmp .go
 .two:
     mov byte [sel], 1
+    jmp .go
+.three:
+    mov byte [sel], 2
     jmp .go
 .redraw:
     call drawsel
@@ -281,6 +293,9 @@ menu:
     cmp byte [sel], 0
     je .p
     mov si, m_start1
+    cmp byte [sel], 1
+    je .p
+    mov si, m_start2
 .p: call puts
     ret
 box_row:                      ; top/bottom border of the box on row DH (corner char in AL)
@@ -591,6 +606,9 @@ mkmbi:
     cmp byte [sel], 0
     je .q
     mov si, m_cl1
+    cmp byte [sel], 1
+    je .q
+    mov si, m_cl2
 .q: mov di, MBI + 0xA0
 .d: lodsb
     stosb
@@ -742,7 +760,7 @@ readcfg:
     jne .eol
     mov al, [es:bx]
     sub al, '1'
-    cmp al, 1
+    cmp al, 2
     ja .eol
     mov [sel0], al
 .eol: mov al, [es:bx]
@@ -812,6 +830,7 @@ m_title  db "Leact-Loader 1.2", 0
 m_crlf   db 13, 10, 0
 m_entry0 db "LeactedOS desktop (Normal)", 0
 m_entry1 db "LeactedCmd (command line)", 0
+m_entry2 db "LeactedOS Recovery", 0
 m_help1  db "Use the ", 0x18, " and ", 0x19, " keys to select which entry is highlighted.", 0
 m_help2  db "Press enter to boot the selected OS.", 0
 m_help3  db "Press S to start in safe mode (skips SYSTEM\STARTUP.CMD).", 0
@@ -826,8 +845,10 @@ cnt_e    db "5"
          db " seconds. ", 0
 m_start0 db "Starting LeactedOS desktop...", 13, 10, "Loading ", 0
 m_start1 db "Starting LeactedCmd...", 13, 10, "Loading ", 0
+m_start2 db "Starting LeactedOS Recovery...", 13, 10, "Loading ", 0
 m_cl0    db "desktop", 0
 m_cl1    db "cmd", 0
+m_cl2    db "recovery", 0
 m_nokern db "KERNEL_IMAGE_NOT_FOUND", 0
 m_bad    db "KERNEL_IMAGE_CORRUPT", 0
 m_a20    db "A20_GATE_FAILURE", 0
@@ -839,7 +860,7 @@ f_r2     db "##        ##", 0
 f_r3     db "          ##", 0
 m_bs1    db "Your Leacted PC ran into an error and needs to be repaired or reinstalled.", 0
 m_bs2    db "Stop code:", 0
-m_bs3    db "Boot the LeactedOS install CD and reinstall to repair this PC.", 0
+m_bs3    db "Boot the LeactedOS install CD and choose Recovery to repair this PC.", 0
 m_name   db "LeactedOS", 0
 m_namecd db "LeactedOS CD", 0
 times 4096 - ($ - $$) db 0

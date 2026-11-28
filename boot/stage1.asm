@@ -61,5 +61,5 @@ dap:    db 0x10, 0
         dw 0x7E00, 0          ; offset, segment
         dd 8, 0               ; LBA
 drive:  db 0
-msg:    db ":(", 10, 10, "Your Leacted PC ran into an error and needs to be", 10, "repaired or reinstalled.", 10, 10, "Stop code: BOOT_LOADER_NOT_FOUND", 10, 10, "Boot the LeactedOS install CD and reinstall.", 0
+msg:    db ":(", 10, 10, "Your Leacted PC ran into an error and needs to be", 10, "repaired or reinstalled.", 10, 10, "Stop code: BOOT_LOADER_NOT_FOUND", 10, 10, "Boot the LeactedOS install CD and choose Recovery.", 0
 times 446 - ($ - $$) db 0

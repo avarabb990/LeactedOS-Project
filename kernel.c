@@ -1180,7 +1180,7 @@ static int sys_put(int par, const char *name, u32 flags, const void *d, u32 n) {
     if (n) memcpy(fsdata[i], d, n);
     return i;
 }
-static const char boot_cfg_txt[] = "# Leact-Loader settings. Edit and save, it is read at every boot.\n# timeout=SECONDS (0-99) or timeout=off, default=1 (desktop) or 2 (LeactedCmd)\ntimeout=5\ndefault=1\n";
+static const char boot_cfg_txt[] = "# Leact-Loader settings. Edit and save, it is read at every boot.\n# timeout=SECONDS (0-99) or timeout=off, default=1 (desktop), 2 (LeactedCmd) or 3 (Recovery)\ntimeout=5\ndefault=1\n";
 static const char startup_txt[] = "# SYSTEM\\STARTUP.CMD runs every time LeactedOS starts (not in safe mode).\n# One terminal command per line. Try:  echo Hello from STARTUP.CMD\n";
 /* phys: also KERNEL.SYS / LOADER.SYS / BOOT.CFG. from_mem: the boot area is not written yet, take the data from this running image. */
 static void sys_make(int phys, int from_mem) {
@@ -2046,6 +2046,10 @@ static void cmd_echo_redirect(char *line) {
 }
 static void run_cmd(char *line);
 static void setup_start(void);
+static void rec_repair(void);
+static void rec_start(void);
+static int recovery_mode;
+static char rec_log[18][76]; static int rec_n, rec_fixed;
 static void login_start(int boot);
 static u32 pw_hash(const char *p);
 static void user_save(void);
@@ -2419,6 +2423,7 @@ static void cmd_help(void) {
     tputs(" mkdir NAME    new folder   setup        run Setup\n");
     tputs(" crash         show the blue screen (restarts)\n");
     tputs(" lock  passwd [NEW]   login screen / set or clear password\n");
+    tputs(" repair        check and repair the installation\n");
     tputs(" echo T > F    write (>> appends)\n");
     tputs(" rm [-r] [-y] F   delete (-r folders, -y system files)\n");
     tputs(" edit F        open in Notepad\n");
@@ -2485,6 +2490,8 @@ static void run_cmd(char *line) {
         if (ac >= 2) note_open_file(av[1]); else open_app(A_NOTE);
     }
     else if (!kstrcmp(c, "crash")) { bsod_halt("MANUALLY_INITIATED_CRASH", 0xE2, 0); }
+    else if (!kstrcmp(c, "repair")) { rec_repair(); for (int i = 0; i < rec_n; i++) tprintf("%s\n", rec_log[i]); }
+    else if (!kstrcmp(c, "recovery")) { if (!recovery_mode) tputs("Not in recovery. Boot the Recovery entry of the loader menu.\n"); else { if (cmd_mode) { cmd_mode = 0; tc_n = 56; tr_n = 29; tclear(); } wins[A_TERM].open = 0; rec_start(); } }
     else if (!kstrcmp(c, "lock")) { if (cmd_mode) tputs("Lock needs the desktop.\n"); else if (!sys_pass) tputs("No password set. Use: passwd NEWPASSWORD\n"); else login_start(0); }
     else if (!kstrcmp(c, "passwd")) {
         if (!sys_user[0]) { tputs("No user yet. Run: setup\n"); return; }
@@ -5925,11 +5932,104 @@ static void login_key(int k) {
     if (k != '\n') lg_msg[0] = 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Recovery: blue screen with Automatic Repair and Command Prompt      */
+/* ------------------------------------------------------------------ */
+static int rec_active, rec_page, g_have_user;
+static void rlog(const char *f, ...) {
+    if (rec_n >= 18) { for (int i = 1; i < 18; i++) memcpy(rec_log[i - 1], rec_log[i], 76); rec_n = 17; }
+    __builtin_va_list ap; __builtin_va_start(ap, f);
+    kvsnprintf(rec_log[rec_n++], 76, f, ap);
+    __builtin_va_end(ap);
+}
+/* Check the LeactedOS installation on the disk and put back what is missing or damaged, using this running system as the source. */
+static void rec_repair(void) {
+    rec_n = 0; rec_fixed = 0;
+    if (!fs_on_disk || fs_ver != 2 || !sys_ok) { rlog(fs_on_disk ? (fs_ver != 2 ? "Found an old LeactedFS v1 disk: not repairable here." : "This system image cannot repair disks.") : "No LeactedOS installation was found on any drive."); return; }
+    int d = fs_drive; u8 sec[512], want[512], s2[4096];
+    rlog("Checking LeactedOS on drive %c: ...", 'C' + d);
+    sys_boot_sector(want, drv[d].sectors);
+    if (!ata_read(d, 0, 1, sec)) { rlog("Cannot read the disk."); return; }
+    if (memcmp(sec, want, 512)) {
+        if (!ata_write(d, 0, 1, want)) { rlog("Boot sector: cannot write."); return; }
+        rlog("Boot sector: repaired."); rec_fixed++;
+    } else rlog("Boot sector: ok.");
+    sys_stage2(s2); int bad = 0;
+    for (int i = 0; i < 8; i++) if (!ata_read(d, S2_LBA + (u32)i, 1, sec) || memcmp(sec, s2 + i * 512, 512)) bad = 1;
+    if (bad) { if (!ata_write(d, S2_LBA, 8, s2)) { rlog("Boot loader: cannot write."); return; } rlog("Boot loader (LOADER.SYS): repaired."); rec_fixed++; }
+    else rlog("Boot loader (LOADER.SYS): ok.");
+    u32 ks = inst_ksecs(), fixed = 0;
+    for (u32 first = 0; first < ks; first += 64) {
+        u32 n = ks - first > 64 ? 64 : ks - first;
+        if (!ata_read(d, SYS_LBA + first, (int)n, inst_tmp) || memcmp(inst_tmp, sys_img + first * 512, n * 512)) {
+            if (!ata_write(d, SYS_LBA + first, (int)n, sys_img + first * 512)) { rlog("Kernel: cannot write."); return; }
+            fixed++;
+        }
+    }
+    if (fixed) { rlog("Kernel (KERNEL.SYS): repaired."); rec_fixed++; } else rlog("Kernel (KERNEL.SYS): ok.");
+    rlog("File system: ok.");
+    static const char *names[4] = { "KERNEL.SYS", "LOADER.SYS", "BOOT.CFG", "STARTUP.CMD" };
+    int sd0 = fs_find_dir(0, "SYSTEM");
+    if (sd0 < 0) { rlog("SYSTEM folder: missing, recreated."); rec_fixed++; }
+    sys_make(1, 1);
+    int sd = sys_dir();
+    for (int k = 0; k < 4; k++) if (sd0 >= 0 && fs_find_in(sd0 + 1, names[k]) < 0) { rlog("%s: missing, recreated.", names[k]); rec_fixed++; }
+    for (int i = 0; i < FS_MAX; i++) if (fsdir[i].used & FSU_PHYS) {            /* the file view of KERNEL.SYS / LOADER.SYS = what is on the disk now */
+        if (fsdir[i].used & FSU_KERNEL) { u32 n = sys_n > fs_slot_limit ? fs_slot_limit : sys_n; memcpy(fsdata[i], sys_img, n); fsdir[i].size = n; }
+        else { sys_stage2(fsdata[i]); fsdir[i].size = 4096; }
+    }
+    if (!fs_flush_dir()) { rlog("Cannot write the directory."); return; }
+    fs_set_sysflag(d);
+    if (fs_find_in(sd, "USER.CFG") < 0) rlog("USER.CFG: missing (Setup will run at the next start).");
+    if (rec_fixed) rlog("Done. %d problem(s) fixed. Restart your PC.", rec_fixed);
+    else rlog("Done. Nothing needed fixing.");
+}
+static void rec_start(void) { rec_active = 1; rec_page = 0; }
+static void rec_continue(void) {                       /* leave recovery and start as usual */
+    rec_active = 0; recovery_mode = 0;
+    if (g_have_user && sys_pass) { login_start(1); return; }
+    if (!g_have_user && fs_on_disk && !safe_mode) { setup_start(); return; }
+    open_app(A_TERM); startup_run();
+}
+static void rec_cmdline(void) {
+    rec_active = 0; set_cmd_mode(1);
+    tputs("Recovery command prompt. Try: repair, ls, cd, rm -y, edit. Type recovery to go back.\n");
+}
+#define RB_X 180
+#define RB_W 280
+static const char *const rec_btn[4] = { "Automatic Repair", "Command Prompt", "Continue to LeactedOS", "Restart PC" };
+static void rec_draw(void) {
+    u32 fg = RGB(255, 255, 255);
+    rect(0, 0, W, H, RGB(0, 90, 190));
+    draw_str_c(W / 2, 40, "LeactedOS Recovery", fg);
+    rect(W / 2 - 100, 56, 200, 1, fg);
+    if (rec_page == 0) {
+        draw_str_c(W / 2, 80, "Choose an option", fg);
+        for (int i = 0; i < 4; i++) { rect(RB_X, 120 + i * 56, RB_W, 40, RGB(255, 255, 255)); rect(RB_X + 1, 121 + i * 56, RB_W - 2, 38, RGB(0, 70, 160)); draw_str_c(W / 2, 136 + i * 56, rec_btn[i], fg); }
+        draw_str_c(W / 2, 400, "Automatic Repair puts back a missing kernel, boot loader and system files.", RGB(190, 215, 255));
+    } else {
+        draw_str_c(W / 2, 80, "Automatic Repair", fg);
+        for (int i = 0; i < rec_n; i++) draw_str(40, 110 + i * 14, rec_log[i], fg);
+        rect(RB_X, 400, RB_W, 40, fg); rect(RB_X + 1, 401, RB_W - 2, 38, RGB(0, 70, 160)); draw_str_c(W / 2, 416, "Back", fg);
+    }
+}
+static void rec_click(int x, int y) {
+    if (rec_page == 1) { if (inrect(x, y, RB_X, 400, RB_W, 40)) rec_page = 0; return; }
+    for (int i = 0; i < 4; i++) if (inrect(x, y, RB_X, 120 + i * 56, RB_W, 40)) {
+        if (i == 0) { rec_repair(); rec_page = 1; }
+        else if (i == 1) rec_cmdline();
+        else if (i == 2) rec_continue();
+        else reboot_now();
+    }
+}
+static void rec_key(int k) { if (k == '\n' && rec_page == 1) rec_page = 0; }
+
 static void os_draw(void) {
     frame_count++;
     if (ticks - fps_t >= 100) { fps = (frame_count - fps_f) * 100 / (ticks - fps_t); fps_f = frame_count; fps_t = ticks; }
     clip_reset();
     if (cmd_mode) { term_draw(0, 0, W, H); return; }
+    if (rec_active) { rec_draw(); draw_cursor(); return; }
     if (setup_active) { setup_draw(); draw_cursor(); return; }
     if (lg_active) { login_draw(); draw_cursor(); return; }
     xapp_tick();
@@ -5949,12 +6049,14 @@ static void os_events(void) {
     int k;
     while ((k = kq_pop())) {
         if (cmd_mode) { term_key(k); continue; }
+        if (rec_active) { rec_key(k); continue; }
         if (setup_active) { setup_key(k); continue; }
         if (lg_active) { login_key(k); continue; }
         int a = top_app();
         if (a >= 0) app_key(a, k);
     }
     if (cmd_mode) { prev_btn = mbtn & 1; return; }
+    if (rec_active) { int l = mbtn & 1; if (l && !prev_btn) rec_click(mx, my); prev_btn = l; return; }
     if (lg_active) { int l = mbtn & 1; if (l && !prev_btn && inrect(mx, my, W / 2 + 84, 250, 26, 22)) login_try(); prev_btn = l; return; }
     if (setup_active) { int l = mbtn & 1; if (l && !prev_btn) setup_click(mx, my); prev_btn = l; return; }
     int left = mbtn & 1;
@@ -5980,6 +6082,7 @@ static void os_init(u32 magic, const u32 *mbi) {
     if (boot_via_multiboot && mbi && (mbi[0] & 4) && mbi[4]) {              /* kernel command line from the boot menu: "cmd" = LeactedCmd */
         const char *cl = (const char *)(unsigned long)mbi[4];
         for (const char *p = cl; *p; p++) if ((p == cl || p[-1] == ' ') && !kmemcmp(p, "cmd", 3) && (p[3] == 0 || p[3] == ' ')) cmd_mode = 1;
+        for (const char *p = cl; *p; p++) if ((p == cl || p[-1] == ' ') && !kmemcmp(p, "recovery", 8) && (p[8] == 0 || p[8] == ' ')) recovery_mode = 1;
         for (const char *p = cl; *p; p++) if ((p == cl || p[-1] == ' ') && !kmemcmp(p, "safe", 4) && (p[4] == 0 || p[4] == ' ')) safe_mode = 1;
     }
     if (boot_via_multiboot && mbi && (mbi[0] & 0x200) && mbi[16]) { const char *bn = (const char *)(unsigned long)mbi[16]; boot_from_cd = !kmemcmp(bn, "LeactedOS CD", 13); boot_from_disk = boot_from_cd || !kmemcmp(bn, "LeactedOS", 10); }
@@ -6000,12 +6103,13 @@ static void os_init(u32 magic, const u32 *mbi) {
     fs_load();
     sys_boot_files();
     settings_load();
-    int have_user = user_load();
+    int have_user = user_load(); g_have_user = have_user;
     net_init();
     splash(80, "Files and settings");
     theme_apply(th_id);
     splash(100, "Desktop");
     sleep_ticks(cmd_mode ? 20 : 70);
+    if (recovery_mode) { rec_start(); return; }
     if (cmd_mode) { set_cmd_mode(1); startup_run(); return; }
     if (have_user && sys_pass) { login_start(1); return; }                          /* password set: login screen first */
     if (!have_user && fs_on_disk && !safe_mode) { setup_start(); return; }     /* first start: Setup */

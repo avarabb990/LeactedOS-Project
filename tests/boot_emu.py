@@ -408,14 +408,15 @@ def check(path, variant, keys=None, want="desktop", iso=False, cs07c0=False):
     assert c.a20 and c.pe and c.seg[3]['sel'] == 0x10 and c.seg[2]['sel'] == 0x10 and c.seg[3]['limit'] == 0xFFFFFFFF
     assert c.ip == entry, "entry %x" % c.ip
     assert "Leact-Loader 1.2" in c.out and "Loading" in c.out and c.out.split('Loading ')[1].count('.') == -(-secs // (16 if iso else 64)), c.out
-    assert ("Starting LeactedCmd" in c.out) == want.startswith("cmd") and ("Starting LeactedOS desktop" in c.out) == want.startswith("desktop")
+    assert ("Starting LeactedCmd" in c.out) == want.startswith("cmd") and ("Starting LeactedOS desktop" in c.out) == want.startswith("desktop") and ("Starting LeactedOS Recovery" in c.out) == want.startswith("recovery")
     # the menu screen as it was when the choice was made
     m = c.screens[-1]
     assert "Leact-Loader 1.2" in screen_text(m, 1) and screen_attr(m, 1, 32) == 0x1F
     assert screen_text(m, 3)[10] == '\u2554' and screen_text(m, 10)[69] == '\u255d' and screen_text(m, 6)[10] == '\u2551'
     assert "LeactedOS desktop (Normal)" in screen_text(m, 5) and "LeactedCmd (command line)" in screen_text(m, 6)
-    hi = 6 if want.startswith("cmd") else 5
-    assert screen_attr(m, hi, 20) == 0x70 and screen_attr(m, 11 - hi, 20) == 0x07, "highlight on the wrong entry"
+    hi = 7 if want.startswith("recovery") else 6 if want.startswith("cmd") else 5
+    assert screen_attr(m, hi, 20) == 0x70 and all(screen_attr(m, r, 20) == 0x07 for r in (5, 6, 7) if r != hi), "highlight on the wrong entry"
+    assert "LeactedOS Recovery" in screen_text(m, 7)
     assert "keys to select which entry is highlighted" in screen_text(m, 12) and "Press enter to boot the selected OS." in screen_text(m, 13)
     return c, m
 
@@ -431,6 +432,7 @@ if __name__ == "__main__":
             print("iso boot variant %d: ok (%d instructions, %d CD reads)" % (v, c.steps, c.reads))
         check(path, 0, [(3, *DOWN), (6, *ENTER)], "cmd", iso=True)
         check(path, 2, [(3, 0, ord('1'))], "desktop", iso=True)
+        check(path, 0, [(3, *DOWN), (4, *DOWN), (5, *ENTER)], "recovery", iso=True)
         print("iso: ok (El Torito catalog, loader from CD, menu, LeactedCmd entry)")
         sys.exit(0)
     for v in ([int(sys.argv[2])] if len(sys.argv) > 2 else [0, 1, 2, 3]):
@@ -443,6 +445,8 @@ if __name__ == "__main__":
     c, m = check(path, 2, [(3, *DOWN), (5, *ENTER)], "cmd")
     c, m = check(path, 1, [(2, *ENTER)], "desktop")
     c, m = check(path, 0, [(3, 0, ord('x')), (5, *DOWN), (7, *ENTER)], "cmd")
+    c, m = check(path, 0, [(3, *DOWN), (4, *DOWN), (5, *DOWN), (6, *ENTER)], "recovery")     # stops at the last entry
+    c, m = check(path, 0, [(3, 0, ord('3'))], "recovery")
     c, m = check(path, 0, [(3, 0, ord('s'))], "desktop safe")
     print("boot menu: ok (timeout, arrows, enter, number keys, S = safe mode)")
     def vtext(c, row): return bytes(c.mem[0xB8000 + row * 160:0xB8000 + row * 160 + 160:2]).decode('cp437')
@@ -451,7 +455,7 @@ if __name__ == "__main__":
     assert c.mem[0xB8000 + 1] == 0x1F and "Your Leacted PC ran into an error and needs to be" in vtext(c, 6) + vtext(c, 5) + vtext(c, 4) and "reinstalled" in "".join(vtext(c, r) for r in range(3, 12)) and "BOOT_LOADER_NOT_FOUND" in "".join(vtext(c, r) for r in range(3, 14))
     d = bytearray(open(path, 'rb').read()); d[16 * 512:16 * 512 + 4096] = bytes(4096)   # KERNEL.SYS deleted: the loader shows the blue screen
     c, res = boot(bytes(d), 0, [(3, *ENTER)]); assert res.startswith("halted"), res
-    assert c.mem[0xB8000 + 1] == 0x1F and "needs to be repaired or reinstalled." in vtext(c, 12) and "KERNEL_IMAGE_CORRUPT" in vtext(c, 14) and ":(" not in vtext(c, 3)
+    assert c.mem[0xB8000 + 1] == 0x1F and "needs to be repaired or reinstalled." in vtext(c, 12) and "choose Recovery" in vtext(c, 16) and "KERNEL_IMAGE_CORRUPT" in vtext(c, 14) and ":(" not in vtext(c, 3)
     print("blue screen: ok (loader missing, kernel missing)")
     cfgp = os.path.join(os.path.dirname(path), "cfg_disk.img")
     if os.path.exists(cfgp):                                                     # SYSTEM\BOOT.CFG: timeout=2 default=2 (written by host_test)
