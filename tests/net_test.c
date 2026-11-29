@@ -9,13 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
-typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t i32;
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t i32; typedef uint64_t u64; typedef int64_t i64;
 
 static u32 now_ms;
 static u32 rng = 12345;
 static int nic_send(const u8 *f, int n);
 static int nic_recv(u8 *b, int max);
 static u32 net_ms(void) { return now_ms; }
+static u64 net_now(void) { return 20261118120000ULL; }
 static u32 net_rand(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
 #include "net.h"
 
@@ -84,8 +85,8 @@ int main(void) {
     fetch("http://local.test/redir"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && body_is("<b>final page</b>\n")); CHECK(!strcmp(http_url, "http://local.test/final"));
     fetch("http://local.test/redir2"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && body_is("<b>final page</b>\n")); CHECK(strstr(http_url, "www.example.test/final"));
     fetch("http://local.test/loop"); CHECK(run_until_http(8000) >= 0); CHECK(http_st == H_ERR && strstr(http_msg, "redirects"));
-    fetch("http://local.test/tls"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_ERR && strstr(http_msg, "HTTPS"));
-    fetch("https://local.test/"); CHECK(http_st == H_ERR && strstr(http_msg, "HTTPS"));
+    fetch("http://local.test/tls"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_ERR && strstr(http_msg, "Host not found") && http_tls);   /* redirect to https://secure.test/: built-in TLS, no such host */
+    fetch("https://local.test/"); net_poll(); CHECK(http_active() && http_tls); http_cancel();
     fetch("http://local.test/missing"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && http_code == 404 && strstr((char *)http_body, "Not Found"));
     fetch("http://local.test/close"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && body_is("no length, ends when the server closes"));
     fetch("http://local.test/nodata"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && http_code == 204 && http_len == 0);
@@ -126,9 +127,7 @@ int main(void) {
     url_join("https://a.test/", "//b.test/k", u2, sizeof u2); CHECK(!strcmp(u2, "https://b.test/k"));
     url_join("http://a.test/", "//b.test/k", u2, sizeof u2); CHECK(!strcmp(u2, "http://b.test/k"));
     url_join("https://a.test:443/p", "q", u2, sizeof u2); CHECK(!strcmp(u2, "https://a.test/q"));
-    reset_wire(); http_proxy_on = 0;
-    fetch("https://secure.test/final"); CHECK(http_st == H_ERR && strstr(http_msg, "gateway"));
-    http_proxy_on = 1; fake_gw_hits = 0;
+    reset_wire(); http_proxy_on = 1; fake_gw_hits = 0;
     fetch("https://secure.test/final"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && body_is("<b>final page</b>\n"));
     CHECK(http_via_proxy && !strcmp(fake_gw_host, "secure.test") && fake_gw_tls && !strcmp(http_url, "https://secure.test/final"));
     fetch("https://secure.test:8443/final?x=1"); CHECK(run_until_http(5000) >= 0); CHECK(http_st == H_DONE && !strcmp(fake_gw_host, "secure.test:8443"));

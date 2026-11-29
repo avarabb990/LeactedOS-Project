@@ -16,6 +16,17 @@ done
 # 1b. the TCP/IP stack and HTTP client against a fake network (DHCP, DNS, TCP, loss, redirects...)
 gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -I. -o tests/net_test tests/net_test.c
 ./tests/net_test | tail -1
+# 1b2. TLS: crypto known-answer tests (SHA-2, AES-GCM, X25519, RSA, ECDSA), the root table against the real CA bundle,
+#      then the TLS client against a real openssl s_server (needs openssl; skipped without it)
+python3 tests/crypto_vectors.py >/dev/null
+gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function -I. -o tests/out/crypto_test tests/crypto_test.c
+./tests/out/crypto_test tests/out/vectors.txt
+python3 tests/crypto_vectors.py check | tail -1
+gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function -I. -o tests/out/roots_test tests/roots_test.c
+./tests/out/roots_test
+gcc -m32 -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -mno-sse -mno-mmx -nostdlib -static -Wl,--no-warn-rwx-segments -I. -o tests/out/crypto32 tests/crypto32.c
+./tests/out/crypto32
+sh tests/tls_interop.sh | tail -1
 # 1c. the CSS engine and the JavaScript interpreter on their own
 for t in css_test js_test; do
     gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function -Wno-misleading-indentation -o tests/out/$t tests/$t.c

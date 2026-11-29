@@ -790,14 +790,14 @@ int main(void) {
     tclear(); cmd("wget http://local.test/big"); net_idle(5000); assert(term_has("Saved BIG (100000 bytes)"));
     tclear(); cmd("wget http://local.test/missing"); net_idle(3000); assert(term_has("answered 404"));
     tclear(); cmd("wget http://nosuch.test/x"); net_idle(5000); assert(term_has("Failed: Host not found"));
-    http_proxy_on = 0; tclear(); cmd("wget https://local.test/x"); net_idle(100); assert(term_has("Failed: HTTPS")); http_proxy_on = 1;
+    http_proxy_on = 0; tclear(); cmd("wget https://local.test/x"); net_idle(100); assert(tjob == TJ_WGET && http_tls); app_key(A_TERM, 3); assert(!tjob); http_proxy_on = 1;
     tclear(); cmd("wget"); assert(term_has("Usage: wget"));
     fs_check();
 
     /* ---- the Browser window ---- */
     for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
     open_app(A_BROWSER); raise_app(A_BROWSER);
-    assert(!strcmp(br_url, "about:home") && br_nrows > 8 && br_nlinks == 4 && br_focus);
+    assert(!strcmp(br_url, "about:home") && br_nrows > 8 && br_nlinks == 5 && br_focus);
     assert(!strcmp(br_title, "LeactedOS Browser") && !strcmp(wins[A_BROWSER].title, "LeactedOS Browser - Browser"));
     frame_out("t46_browser_home.ppm");
     /* type an address and press Enter */
@@ -835,7 +835,7 @@ int main(void) {
     br_go("http://local.test/app.bin", 1); net_idle(3000); assert(br_has("not a web page") && br_has("Saved APP.BIN (3000 bytes)") && fs_find_in(dl_folder(), "app.bin") >= 0);
     br_go("http://nosuch.test/", 1); net_idle(6000); assert(br_has("Cannot open this page") && br_has("Host not found"));
     frame_out("t48_browser_error.ppm");
-    http_proxy_on = 0; br_go("https://local.test/", 1); net_idle(100); assert(br_has("HTTPS")); http_proxy_on = 1;
+    http_proxy_on = 0; br_go("https://local.test/", 1); net_idle(100); assert(br_wait && http_tls); br_stop(); assert(!br_wait); http_proxy_on = 1;
     br_go("http://local.test/redir", 1); net_idle(3000); assert(!strcmp(br_url, "http://local.test/final"));
     { char u[330]; br_search_url(u, sizeof u, "hello world & more"); assert(!strcmp(u, "http://frogfind.com/?q=hello+world+%26+more")); }
     /* stop while loading */
@@ -1075,7 +1075,7 @@ int main(void) {
     fake_gw_hits = 0; tclear(); cmd("leact-get install doodle"); net_idle(8000); assert(term_has("Installed doodle") && fake_gw_hits == 0 && fs_find("doodle.lapp") >= 0);
     tclear(); cmd("leact-get remove doodle"); assert(term_has("Removed") && fs_find("doodle.lapp") < 0);
     /* failures: gateway off, gateway down, wrong address, cancel */
-    tclear(); cmd("leact-get repo default"); http_proxy_on = 0; cmd("leact-get list"); net_idle(5000); assert(term_has("Cannot reach the repository") && term_has("gateway"));
+    tclear(); cmd("leact-get repo default"); http_proxy_on = 0; cmd("leact-get list"); net_idle(5000); assert(term_has("Cannot reach the repository"));
     http_proxy_on = 1; fake_gw_down = 1; tclear(); cmd("leact-get list"); net_idle(20000); assert(term_has("Cannot reach the repository") && term_has("Gateway not reachable")); fake_gw_down = 0;
     tclear(); cmd("leact-get repo http://local.test/nothere/"); cmd("leact-get list"); net_idle(5000); assert(term_has("answered 404"));
     tclear(); cmd("leact-get repo http://local.test/repo/"); cmd("leact-get list"); net_steps(2); assert(tjob == TJ_LGET); app_key(A_TERM, 3); assert(!tjob && !http_active()); net_steps(50);

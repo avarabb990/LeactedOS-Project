@@ -9,10 +9,7 @@ Add `-drive file=disk.img,format=raw,if=ide` (up to four drives, shown as C: to 
 
 ### Apps from this repository (leact-get)
 The [`repo/`](repo/) folder is the default online app repository. In the OS terminal: `leact-get list`, `leact-get install snake`, `run snake`.
-GitHub only speaks HTTPS and LeactedOS has no TLS yet, so run the gateway on the PC that runs QEMU first:
-```
-python3 tools/leact-gateway.py
-```
+GitHub speaks HTTPS; since v20 LeactedOS has its own TLS, so no gateway is needed any more.
 Apps available right now:
 
 | Name | What it is |
@@ -26,7 +23,7 @@ Apps available right now:
 
 To add your own app: write it in `sdk/apps/`, run `make -C sdk`, then `python3 tools/mkrepo.py --dir repo sdk/out/*.lapp` and push.
 
-See the README section "The HTTPS gateway" in [BUILDING.md](BUILDING.md). Build instructions and the app SDK guide are in [BUILDING.md](BUILDING.md).
+See "Networking and TLS" in [BUILDING.md](BUILDING.md). Build instructions and the app SDK guide are in [BUILDING.md](BUILDING.md).
 
 ## Versions
 Every version is a git tag, so you can browse the source of any of them (`git checkout v3`). Ready-made kernels are in `releases/`.
@@ -118,3 +115,11 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * **Terminal:** `beep [HZ MS]`, `play FILE.WAV`, `play demo`, `play "C4:200 E4:200 G4:400"`, `play stop`, `volume [0-100]`, `mute`, `unmute`.
 * **WAV files** (PCM, 8/16 bit, mono/stereo, 8-96 kHz): double-click in the File Manager (Open With > Sound Player). Files on LeactedFS are limited to 128 KB; files on FAT drives can be up to 4 MB.
 * System sounds: startup chime after login/Setup, error sound on a wrong password. Volume, mute and startup sound are saved in `SYSTEM\SETTINGS.CFG`.
+
+## v20: TLS (https:// without a gateway)
+* **Built-in TLS 1.2 client** (`tls.h`, `tlscrypto.h`): ECDHE with X25519, AES-128-GCM, RSA and ECDSA (P-256/P-384) certificates, SHA-256/384/512.
+* **Certificates are checked**: the chain must end at one of the 119 built-in root CAs (`roots.h`, from the Mozilla list), the host name must match, and dates are checked when the PC clock looks set.
+* The Browser, `wget` and `leact-get` use it automatically for `https://`. `leact-get` now works from GitHub without `tools/leact-gateway.py`.
+* Terminal: `tls` (status), `tls verify off|on` (off = encrypted but not authenticated, for self-signed test servers). `proxy on` still sends https through the old gateway.
+* Not supported: TLS 1.3-only servers, client certificates, revocation checks, session resumption. Entropy comes from timers (fine for a hobby OS, not for secrets that matter).
+* Tests: `sh tests/run_all.sh` runs crypto known-answer tests, a check of the root table against the CA bundle, and the TLS client against a real `openssl s_server` (RSA, ECDSA, P-384, wrong host, expired, untrusted, 300 KB download).

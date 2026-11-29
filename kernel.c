@@ -14,6 +14,8 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
 typedef int16_t i16;
+typedef uint64_t u64;
+typedef int64_t i64;
 
 #include "sdk/lapp_load.h"      /* LAPP app format: header check + relocation */
 
@@ -408,6 +410,7 @@ static int nic_send(const u8 *f, int n);
 static int nic_recv(u8 *b, int max);
 static u32 net_ms(void);
 static u32 net_rand(void);
+static u64 net_now(void);
 #include "net.h"
 #include "css.h"
 #include "js.h"
@@ -424,6 +427,11 @@ static u32 net_rand(void) {
     return net_rng;
 }
 static u32 net_ms(void) { return ticks * 10u; }
+static u64 net_now(void) {                     /* UTC as YYYYMMDDhhmmss for certificate dates, 0 when the clock looks unset */
+    struct rtc t; rtc_read(&t);
+    if (t.y < 2024 || t.y > 2100 || t.mo < 1 || t.mo > 12) return 0;
+    return ((((u64)t.y * 100 + (u64)t.mo) * 100 + (u64)t.d) * 100 + (u64)t.h) * 10000 + (u64)t.m * 100 + (u64)t.s;
+}
 
 #ifdef HOST
 static int host_nic_send(const u8 *f, int n);
@@ -498,7 +506,7 @@ static int nic_send(const u8 *f, int n) {
 static void net_init(void) {
     net_have_nic = nic_init();
     http_tcp_up = net_have_nic;
-    http_proxy_on = 1;                                      /* QEMU: the PC is 10.0.2.2, see tools/leact-gateway.py */
+    http_proxy_on = 0;                                      /* https:// uses the built-in TLS; `proxy on` still sends it through tools/leact-gateway.py */
     if (net_have_nic) dhcp_start();
 }
 
@@ -2451,7 +2459,7 @@ static void cmd_help(void) {
     tputs("Network (QEMU: -nic user,model=rtl8139)\n");
     tputs(" ifconfig  dhcp  ping H  nslookup H\n");
     tputs(" wget URL [NAME]   browse [URL]\n");
-    tputs(" proxy [on|off|HOST:PORT]  (https gateway)\n");
+    tputs(" tls [verify on|off]   proxy [on|off|HOST:PORT]  (old https gateway)\n");
     tputs("System\n");
     tputs(" disk fsupgrade date uptime mem about history\n");
     tputs(" theme xp|unity|kde  beep [hz]  super  clear\n");
@@ -5047,8 +5055,9 @@ static void br_show_home(void) {
         "<html><title>LeactedOS Browser</title><body><h1>LeactedOS Browser</h1>"
         "<p>Type an address above and press Enter. Words without a dot are searched for.</p>"
         "<p>Pages can use <b>CSS</b> (colours, sizes, alignment, hiding) and simple <b>JavaScript</b> (buttons, timers, DOM changes). No classes, regex or async yet.</p>"
-        "<p><b>Plain http:// sites only.</b> HTTPS needs a TLS stack, which LeactedOS does not have yet, "
-        "so many modern sites will not open.</p><hr><h2>Sites that may work</h2><ul>"
+        "<p><b>https:// works</b> (TLS 1.2 with a built-in list of trusted certificate authorities). "
+        "Sites that only speak TLS 1.3 will not open yet.</p><hr><h2>Sites to try</h2><ul>"
+        "<li><a href=\"https://example.com/\">example.com</a> (https)</li>"
         "<li><a href=\"http://example.com/\">example.com</a></li>"
         "<li><a href=\"http://neverssl.com/\">neverssl.com</a> - a site that never uses https</li>"
         "<li><a href=\"http://info.cern.ch/\">info.cern.ch</a> - the first website</li>"
@@ -5307,11 +5316,23 @@ static void cmd_proxy(char **av, int ac) {
             memcpy(http_proxy_host, c, (size_t)l); http_proxy_host[l] = 0; http_proxy_port = (u16)port; http_proxy_on = 1;
         }
     }
-    tprintf("HTTPS gateway: %s  %s:%u\n", http_proxy_on ? "on" : "off", http_proxy_host, (u32)http_proxy_port);
-    if (http_proxy_on) tputs("https:// goes through it. Run on your PC:\n  python3 tools/leact-gateway.py\n");
-    else tputs("https:// pages cannot be opened while it is off.\n");
+    tprintf("HTTPS gateway: %s  %s:%u\n", http_proxy_on ? "on" : "off (https uses the built-in TLS)", http_proxy_host, (u32)http_proxy_port);
+    if (http_proxy_on) tputs("https:// goes through it instead of TLS. Run on your PC:\n  python3 tools/leact-gateway.py\n");
+}
+static void cmd_tls(char **av, int ac) {
+    if (ac > 2 && !kstrcmp(av[1], "verify")) {
+        if (!kstrcmp(av[2], "off")) { tls_verify = 0; tputs("Certificate checking is OFF: connections are encrypted but the server is not verified.\n"); return; }
+        if (!kstrcmp(av[2], "on")) tls_verify = 1;
+        else { tputs("Usage: tls verify on|off\n"); return; }
+    }
+    tputs("TLS 1.2  ECDHE (X25519), AES-128-GCM, RSA / ECDSA certificates\n");
+    tprintf("Trusted root certificates: %d\n", TLS_ROOTS_N + (int)(tls_uroots_len ? 1 : 0));
+    tprintf("Certificate checking: %s\n", tls_verify ? "on (chain, host name, dates)" : "OFF");
+    if (tls.st) tprintf("Last connection: %s, %s\n", tls_suite_name(), tls.secure ? "certificate verified" : "certificate not verified");
+    tprintf("Clock used for certificate dates: %s\n", net_now() ? "set" : "not usable (date checks skipped)");
 }
 static int net_command(const char *c, char **av, int ac) {
+    if (!kstrcmp(c, "tls")) { cmd_tls(av, ac); return 1; }
     if (!kstrcmp(c, "proxy") || !kstrcmp(c, "gateway")) { cmd_proxy(av, ac); return 1; }
     if (!kstrcmp(c, "ifconfig") || !kstrcmp(c, "ipconfig") || !kstrcmp(c, "net")) cmd_ifconfig();
     else if (!kstrcmp(c, "dhcp")) cmd_dhcp();

@@ -493,6 +493,7 @@ static int tcp_read(int i, u8 *buf, int max) {
     if (n && before < 1460 && tcp_rxwin(s) >= 1460 && s->st >= T_ESTAB && s->st != T_CLOSED) tcp_seg(s, 0x10, s->snd_nxt, 0, 0, 0);
     return n;
 }
+static u32 tcp_room(int i) { return TCP_TXB - tcps[i].tx_len; }
 static int tcp_connected(int i) { return tcps[i].used && tcps[i].st >= T_ESTAB && tcps[i].st != T_CLOSED; }
 static int tcp_eof(int i) { return tcps[i].rx_len == 0 && (tcps[i].fin_rcvd || tcps[i].st == T_CLOSED); }
 static void tcp_close(int i) { struct tcb *s = &tcps[i]; if (s->used && !s->fin_pending) { s->fin_pending = 1; tcp_flush(s); } }
@@ -502,6 +503,8 @@ static void tcp_free(int i) {
     if (s->st != T_CLOSED && !(s->fin_sent && s->fin_rcvd)) tcp_seg(s, 0x14, s->snd_nxt, 0, 0, 0);
     s->used = 0; s->st = T_CLOSED;
 }
+
+#include "tls.h"
 
 /* ------------------------------------------------------------------ */
 /* Receive path + polling                                              */
@@ -539,7 +542,7 @@ static void net_rx(const u8 *f, int n) {
 /* HTTP client: http_start(url), then poll until http_st is H_DONE/H_ERR */
 /* ------------------------------------------------------------------ */
 #define HTTP_MAX 196608
-enum { H_IDLE, H_DHCP, H_DNS, H_CONN, H_HEAD, H_BODY, H_DONE, H_ERR };
+enum { H_IDLE, H_DHCP, H_DNS, H_CONN, H_TLS, H_HEAD, H_BODY, H_DONE, H_ERR };
 static int http_st;
 static char http_url[320], http_host[100], http_path[220], http_msg[72], http_ctype[40], http_loc[320];
 static u16 http_port;
@@ -584,14 +587,16 @@ static int http_proxy_on;
 static char http_proxy_host[24] = "10.0.2.2";
 static u16 http_proxy_port = 8080;
 static int http_via_proxy;
+static int http_tls;                   /* this request uses TLS directly (https:// without the gateway) */
+static int http_secure;                /* 0 plain http, 1 TLS (certificate not checked), 2 TLS with a verified certificate */
 static void http_begin(void) {                              /* (re)start with http_url */
     http_len = 0; http_trunc = 0; http_code = 0; http_clen = -1; http_chunked = 0; http_cs = 0; http_cext = 0; http_csize = 0;
     http_ctype[0] = 0; http_loc[0] = 0; hhl = 0; http_rcvd = 0; http_nodata = 0;
     int tls = 0;
-    http_via_proxy = 0;
+    http_via_proxy = 0; http_tls = 0; http_secure = 0;
     if (url_split(http_url, http_host, sizeof http_host, &http_port, http_path, sizeof http_path, &tls) < 0) { http_fail("Cannot understand that address"); return; }
-    if (tls) {
-        if (!http_proxy_on) { http_fail("HTTPS needs the gateway: run tools/leact-gateway.py on your PC (see: proxy)"); return; }
+    if (tls && !http_proxy_on) http_tls = 1;
+    if (tls && http_proxy_on) {
         char np[220]; int o = 0;
         const char *pre = "/https/";
         while (*pre) np[o++] = *pre++;
@@ -675,7 +680,7 @@ static void http_store(const u8 *d, u32 n) {
     memcpy(http_body + http_len, d, n); http_len += n;
 }
 static void http_finish(void) {
-    if (http_sock >= 0) { tcp_close(http_sock); tcp_free(http_sock); http_sock = -1; }
+    if (http_sock >= 0) { if (http_tls) tls_close(); tcp_close(http_sock); tcp_free(http_sock); http_sock = -1; }
     n_copy(http_msg, "Done", sizeof http_msg);
     http_st = H_DONE;
 }
@@ -759,7 +764,10 @@ static void http_tick(void) {
         break;
     case H_CONN: {
         struct tcb *s = &tcps[http_sock];
-        if (tcp_connected(http_sock)) {
+        if (tcp_connected(http_sock) && http_tls) {
+            if (tls_begin(http_sock, http_host) < 0) { http_fail(tls_err()); return; }
+            n_copy(http_msg, "Secure handshake...", sizeof http_msg); http_st = H_TLS; http_t = now;
+        } else if (tcp_connected(http_sock)) {
             char req[420]; int o = 0;
             const char *parts[] = { "GET ", http_path, " HTTP/1.1\r\nHost: ", http_host, "\r\nUser-Agent: LeactedOS/7\r\nAccept: */*\r\nConnection: close\r\n\r\n" };
             for (int k = 0; k < 5; k++) for (const char *c = parts[k]; *c && o < (int)sizeof req - 1; c++) req[o++] = *c;
@@ -771,9 +779,22 @@ static void http_tick(void) {
         }
         break;
     }
+    case H_TLS: {
+        int r = tls_step();
+        if (r < 0) { http_fail(tls_err()); return; }
+        if (r == 1) {
+            char req[420]; int o = 0;
+            const char *parts[] = { "GET ", http_path, " HTTP/1.1\r\nHost: ", http_host, "\r\nUser-Agent: LeactedOS/7\r\nAccept: */*\r\nConnection: close\r\n\r\n" };
+            for (int k = 0; k < 5; k++) for (const char *c = parts[k]; *c && o < (int)sizeof req - 1; c++) req[o++] = *c;
+            if (tls_write((const u8 *)req, o) != o) { http_fail("Request too long"); return; }
+            http_secure = tls.secure ? 2 : 1;
+            n_copy(http_msg, "Waiting for the server...", sizeof http_msg); http_st = H_HEAD; http_t = now;
+        } else if (tcp_eof(http_sock) || tcps[http_sock].st == T_CLOSED) http_fail("The server closed the connection during the handshake");
+        break;
+    }
     case H_HEAD: case H_BODY: {
         u8 buf[1024]; int n, got = 0;
-        while (http_active() && (n = tcp_read(http_sock, buf, sizeof buf)) > 0) {
+        while (http_active() && (n = http_tls ? tls_read(buf, sizeof buf) : tcp_read(http_sock, buf, sizeof buf)) > 0) {
             got = 1;
             int off = 0;
             while (off < n && http_st == H_HEAD) {
@@ -790,9 +811,10 @@ static void http_tick(void) {
         }
         if (got) http_t = now;
         if (!http_active()) return;
+        if (http_tls && tls_failed()) { http_fail(tls_err()); return; }
         if (http_st == H_BODY && (http_nodata || (http_clen == 0 && !http_chunked))) { http_finish(); return; }
         if (http_st == H_HEAD || http_st == H_BODY) {
-            if (tcp_eof(http_sock)) {
+            if (http_tls ? tls_eof() : tcp_eof(http_sock)) {
                 if (http_st == H_HEAD) http_fail(tcps[http_sock].err == 2 ? "Connection reset by the server" : "The server closed the connection");
                 else http_finish();
             }
