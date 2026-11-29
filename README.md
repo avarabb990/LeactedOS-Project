@@ -110,3 +110,11 @@ Leact-Loader has a third entry, **LeactedOS Recovery** (also on the install CD).
 ## v18: fix for the boot menu entries
 
 The kernel's entry code overwrote the multiboot magic number, so the kernel never saw what the loader menu told it: **LeactedCmd** and **Recovery** both started the normal desktop, and memory size showed "unknown". Fixed. If a disk shows `BOOT_LOADER_NOT_FOUND`, boot the v18 install CD, choose **LeactedOS Recovery** and click **Automatic Repair**.
+
+## v19: audio
+
+* **Intel AC97 sound card** driver (QEMU: `-audiodev dsound,id=snd0 -device AC97,audiodev=snd0`), 48 kHz stereo through a DMA ring, with a software mixer.
+* **Sound app** (Start menu > Sound, or `sound`): volume, mute, startup sound, test tone, demo tune, level meter, WAV progress.
+* **Terminal:** `beep [HZ MS]`, `play FILE.WAV`, `play demo`, `play "C4:200 E4:200 G4:400"`, `play stop`, `volume [0-100]`, `mute`, `unmute`.
+* **WAV files** (PCM, 8/16 bit, mono/stereo, 8-96 kHz): double-click in the File Manager (Open With > Sound Player). Files on LeactedFS are limited to 128 KB; files on FAT drives can be up to 4 MB.
+* System sounds: startup chime after login/Setup, error sound on a wrong password. Volume, mute and startup sound are saved in `SYSTEM\SETTINGS.CFG`.

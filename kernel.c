@@ -13,6 +13,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
+typedef int16_t i16;
 
 #include "sdk/lapp_load.h"      /* LAPP app format: header check + relocation */
 
@@ -52,12 +53,14 @@ static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "
 static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" ::"a"(v), "Nd"(p)); }
 static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 #else
-static inline void outb(u16 p, u8 v) { (void)p; (void)v; }
-static inline u8 inb(u16 p) { (void)p; return 0; }
-static inline void outw(u16 p, u16 v) { (void)p; (void)v; }
-static inline u16 inw(u16 p) { (void)p; return 0; }
-static inline void outl(u16 p, u32 v) { (void)p; (void)v; }
-static inline u32 inl(u16 p) { (void)p; return 0; }
+/* host tests: a fake PCI bus and sound card can hook the port space (null = nothing there) */
+static u32 (*host_io_in)(u16 port, int size); static void (*host_io_out)(u16 port, int size, u32 v);
+static inline void outb(u16 p, u8 v) { if (host_io_out) host_io_out(p, 1, v); }
+static inline u8 inb(u16 p) { return host_io_in ? (u8)host_io_in(p, 1) : 0; }
+static inline void outw(u16 p, u16 v) { if (host_io_out) host_io_out(p, 2, v); }
+static inline u16 inw(u16 p) { return host_io_in ? (u16)host_io_in(p, 2) : 0; }
+static inline void outl(u16 p, u32 v) { if (host_io_out) host_io_out(p, 4, v); }
+static inline u32 inl(u16 p) { return host_io_in ? host_io_in(p, 4) : 0; }
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -413,6 +416,7 @@ static void pci_write(int bus, int dev, int fn, int off, u32 v) {
     outl(0xCF8, 0x80000000u | (bus << 16) | (dev << 11) | (fn << 8) | (off & 0xFC));
     outl(0xCFC, v);
 }
+#include "audio.h"
 static u32 net_rng = 0x2545F491u;
 static u32 net_rand(void) {
     net_rng ^= ticks * 2654435761u + 0x9E3779B9u;
@@ -1318,11 +1322,17 @@ static void power_off(void) {
 /* ------------------------------------------------------------------ */
 /* Window manager                                                      */
 /* ------------------------------------------------------------------ */
-enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
+enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_SOUND, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
 #define N_EXT 4                  /* loaded apps (.lapp) that can run at once */
 #define N_PIN A_OPENWITH         /* apps shown in menus, launcher and on the desktop */
 static void theme_apply(int id);
 static void settings_save(void);
+static void sound_draw(int x, int y, int w, int h);
+static void sound_click(int rx, int ry);
+static void sound_key(int k);
+static void sound_set_vol(int v);
+struct fref;
+static void sound_play_fref(const struct fref *f);
 
 struct win { int open, min, x, y, w, h; const char *title; };
 static struct win wins[N_APPS] = {
@@ -1337,11 +1347,12 @@ static struct win wins[N_APPS] = {
     [A_TASK]    = { 0, 0, 100, 30, 380, 336, "Task Manager" },
     [A_CALC]    = { 0, 0, 260, 40, 232, 300, "Calculator" },
     [A_BROWSER] = { 0, 0, 20, 8, 600, 412, "Browser" },
-    [A_OPENWITH] = { 0, 0, 170, 70, 300, 310, "Open With" },
+    [A_OPENWITH] = { 0, 0, 170, 40, 300, 342, "Open With" },
     [A_HEX]     = { 0, 0, 120, 50, 380, 330, "Hex Viewer" },
     [A_IMG]     = { 0, 0, 90, 40, 440, 360, "Image Viewer" },
+    [A_SOUND]   = { 0, 0, 130, 60, 360, 258, "Sound" },
 };
-static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer" };
+static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer", "Sound" };
 static int zo[N_APPS], nz;
 
 #define TITLE_H 22
@@ -1718,6 +1729,7 @@ static int split_args(char *s, char **argv, int max) {
     }
     return n;
 }
+static int katoi(const char *s);
 static int parse_int(const char *s, i32 *out) {
     int neg = 0; i32 v = 0;
     if (*s == '-') { neg = 1; s++; }
@@ -1726,6 +1738,7 @@ static int parse_int(const char *s, i32 *out) {
     *out = neg ? -v : v;
     return 1;
 }
+static int katoi(const char *s) { i32 v; return parse_int(s, &v) ? (int)v : -1; }
 static void print_store_result(int r) {
     if (r == 0) tputs("Saved to disk.\n");
     else if (r == 1) tputs("Saved (RAM only - run the Installer to keep files).\n");
@@ -2424,6 +2437,8 @@ static void cmd_help(void) {
     tputs(" crash         show the blue screen (restarts)\n");
     tputs(" lock  passwd [NEW]   login screen / set or clear password\n");
     tputs(" repair        check and repair the installation\n");
+    tputs(" beep [HZ MS]  play a tone      play FILE.WAV|demo|stop\n");
+    tputs(" volume [0-100] mute unmute sound(app)\n");
     tputs(" echo T > F    write (>> appends)\n");
     tputs(" rm [-r] [-y] F   delete (-r folders, -y system files)\n");
     tputs(" edit F        open in Notepad\n");
@@ -2490,6 +2505,32 @@ static void run_cmd(char *line) {
         if (ac >= 2) note_open_file(av[1]); else open_app(A_NOTE);
     }
     else if (!kstrcmp(c, "crash")) { bsod_halt("MANUALLY_INITIATED_CRASH", 0xE2, 0); }
+    else if (!kstrcmp(c, "sound")) open_app(A_SOUND);
+    else if (!kstrcmp(c, "beep")) {
+        if (!au_ok) { tputs("No sound card. Start QEMU with: -audiodev dsound,id=s -device AC97,audiodev=s\n"); return; }
+        int hz = ac >= 2 ? katoi(av[1]) : 880, ms = ac >= 3 ? katoi(av[2]) : 300;
+        if (hz < 40 || hz > 20000 || ms < 10 || ms > 5000) { tputs("Usage: beep [HZ 40-20000] [MS 10-5000]\n"); return; }
+        snd_beep((u32)hz, ms, 60);
+    }
+    else if (!kstrcmp(c, "play")) {
+        if (!au_ok) { tputs("No sound card. Start QEMU with: -audiodev dsound,id=s -device AC97,audiodev=s\n"); return; }
+        if (ac < 2) { tputs("Usage: play FILE.WAV | play demo | play stop | play \"C4:200 E4:200 G4:400\"\n"); return; }
+        if (!kstrcmp(av[1], "stop")) { snd_stop(); return; }
+        if (!kstrcmp(av[1], "demo")) { snd_stop(); snd_play_string(snd_demo_notes, 50); tputs("Playing the demo tune.\n"); return; }
+        struct fref f;
+        if (tp_find_file(av[1], &f, 1)) {
+            snd_stop(); u32 n = fref_load(&f, au_wav, AU_WAV_MAX);
+            const char *err = snd_play_wav(au_wav, n, f.name);
+            if (err) tprintf("%s\n", err); else tprintf("Playing %s (%u bytes)\n", f.name, n);
+        } else if (snd_play_string(av[1], 50) > 0) tputs("Playing notes.\n");
+        else tputs("Not a file and not a note list (like C4:200 E4:200 R:100 G4:400).\n");
+    }
+    else if (!kstrcmp(c, "volume")) {
+        if (ac >= 2) { sound_set_vol(katoi(av[1])); }
+        tprintf("Volume %d%%%s\n", au_vol, au_mute ? " (muted)" : "");
+    }
+    else if (!kstrcmp(c, "mute")) { au_mute = 1; settings_save(); tputs("Muted.\n"); }
+    else if (!kstrcmp(c, "unmute")) { au_mute = 0; settings_save(); tputs("Sound on.\n"); }
     else if (!kstrcmp(c, "repair")) { rec_repair(); for (int i = 0; i < rec_n; i++) tprintf("%s\n", rec_log[i]); }
     else if (!kstrcmp(c, "recovery")) { if (!recovery_mode) tputs("Not in recovery. Boot the Recovery entry of the loader menu.\n"); else { if (cmd_mode) { cmd_mode = 0; tc_n = 56; tr_n = 29; tclear(); } wins[A_TERM].open = 0; rec_start(); } }
     else if (!kstrcmp(c, "lock")) { if (cmd_mode) tputs("Lock needs the desktop.\n"); else if (!sys_pass) tputs("No password set. Use: passwd NEWPASSWORD\n"); else login_start(0); }
@@ -2954,10 +2995,10 @@ static void img_draw(int x, int y, int w, int h) {
 /* ------------------------------------------------------------------ */
 static struct fref ow_ref;
 static int ow_sel, ow_rec;
-#define OW_N 4
+#define OW_N 5
 static char ow_msg[48];
-static const char *ow_apps[OW_N] = { "Notepad", "Image Viewer", "Hex Viewer", "Run as app" };
-static const char *ow_desc[OW_N] = { "View and edit text files", "View BMP pictures", "Show raw bytes of any file", "Start a LeactedOS app" };
+static const char *ow_apps[OW_N] = { "Notepad", "Image Viewer", "Hex Viewer", "Run as app", "Sound Player" };
+static const char *ow_desc[OW_N] = { "View and edit text files", "View BMP pictures", "Show raw bytes of any file", "Start a LeactedOS app", "Play WAV sound files" };
 
 static int ext_is(const char *name, const char *ext) {
     const char *dot = NULL;
@@ -2971,6 +3012,7 @@ static int ow_recommend(const char *name) {
     static const char *txt[] = { "txt", "cfg", "c", "h", "md", "log", "ini", "bat", "csv", "sh", "py", "json", "asm", "s", "xml", "html", "htm", "conf", "inf", NULL };
     for (int i = 0; txt[i]; i++) if (ext_is(name, txt[i])) return 0;
     if (ext_is(name, "bmp")) return 1;
+    if (ext_is(name, "wav")) return 4;
     if (ext_is(name, "lapp")) return 3;
     return 2;
 }
@@ -2990,6 +3032,7 @@ static void ow_launch(void) {
         return;
     }
     close_app(A_OPENWITH);
+    if (ow_sel == 4) { sound_play_fref(&f); return; }
     if (ow_sel == 0) {
         if (f.kind == 1) note_open_slot((int)f.cluster);
         else {
@@ -3009,7 +3052,7 @@ static void ow_draw(int x, int y, int w, int h) {
         int ry = y + 54 + i * 40, sel = ow_sel == i;
         rect(x + 8, ry, w - 16, 36, sel ? RGB(255, 255, 255) : C_FACE);
         frame(x + 8, ry, w - 16, 36, sel ? RGB(49, 106, 197) : C_DARK);
-        rect(x + 14, ry + 6, 22, 22, i == 0 ? RGB(60, 110, 220) : i == 1 ? RGB(60, 170, 70) : i == 2 ? RGB(90, 100, 120) : RGB(230, 140, 40));
+        rect(x + 14, ry + 6, 22, 22, i == 0 ? RGB(60, 110, 220) : i == 1 ? RGB(60, 170, 70) : i == 2 ? RGB(90, 100, 120) : i == 3 ? RGB(230, 140, 40) : RGB(150, 70, 200));
         draw_str(x + 44, ry + 8, ow_apps[i], C_TEXT);
         draw_str(x + 44, ry + 21, ow_desc[i], C_DARK);
         if (i == ow_rec) draw_str(x + w - 108, ry + 8, "recommended", RGB(0, 110, 0));
@@ -3031,6 +3074,72 @@ static void ow_key(int k) {
     else if (k == K_DOWN && ow_sel < OW_N - 1) ow_sel++;
     else if (k == '\n') ow_launch();
     else if (k == K_ESC) close_app(A_OPENWITH);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sound: volume, test sounds, WAV player                              */
+/* ------------------------------------------------------------------ */
+static char snd_msg[64];
+static void settings_save(void);
+static void sound_play_fref(const struct fref *f) {
+    open_app(A_SOUND); raise_app(A_SOUND);
+    if (!au_ok) { kstrcpy(snd_msg, "No sound card (start QEMU with -device AC97).", sizeof snd_msg); }
+    snd_stop();
+    u32 n = fref_load(f, au_wav, AU_WAV_MAX);
+    const char *err = snd_play_wav(au_wav, n, f->name);
+    if (err) kstrcpy(snd_msg, err, sizeof snd_msg);
+    else if (au_ok) snd_msg[0] = 0;
+}
+static void sound_set_vol(int v) { au_vol = v < 0 ? 0 : v > 100 ? 100 : v; if (au_vol) au_mute = 0; settings_save(); }
+#define SN_BAR_X 98
+#define SN_BAR_W 170
+static void sound_draw(int x, int y, int w, int h) {
+    (void)h;
+    drawf(x + 10, y + 10, C_TEXT, "Sound card: %s", au_ok ? au_card : "none found");
+    if (!au_ok) {
+        draw_str(x + 10, y + 24, "Start QEMU with:  -audiodev dsound,id=s", RGB(170, 40, 0));
+        draw_str(x + 10, y + 36, "                  -device AC97,audiodev=s", RGB(170, 40, 0));
+    } else draw_str(x + 10, y + 24, "48 kHz stereo, software mixer", C_DARK);
+    draw_str(x + 10, y + 56, "Volume", C_TEXT);
+    button(x + 66, y + 52, 24, 20, "-", 0);
+    rect(x + SN_BAR_X, y + 55, SN_BAR_W, 14, C_LIGHT); frame(x + SN_BAR_X, y + 55, SN_BAR_W, 14, C_DARK);
+    rect(x + SN_BAR_X + 1, y + 56, (SN_BAR_W - 2) * (au_mute ? 0 : au_vol) / 100, 12, RGB(60, 150, 60));
+    button(x + SN_BAR_X + SN_BAR_W + 6, y + 52, 24, 20, "+", 0);
+    drawf(x + SN_BAR_X + SN_BAR_W + 36, y + 56, C_TEXT, au_mute ? "mute" : "%d%%", au_vol);
+    rect(x + 10, y + 84, 12, 12, C_LIGHT); frame(x + 10, y + 84, 12, 12, C_DARK); if (au_mute) draw_str(x + 12, y + 86, "x", C_BLACK);
+    draw_str(x + 28, y + 86, "Mute", C_TEXT);
+    rect(x + 110, y + 84, 12, 12, C_LIGHT); frame(x + 110, y + 84, 12, 12, C_DARK); if (au_chime) draw_str(x + 112, y + 86, "x", C_BLACK);
+    draw_str(x + 128, y + 86, "Startup sound", C_TEXT);
+    button(x + 10, y + 108, 84, 24, "Test tone", 0);
+    button(x + 102, y + 108, 84, 24, "Demo tune", 0);
+    button(x + 194, y + 108, 84, 24, "Stop", 0);
+    draw_str(x + 10, y + 146, "Now playing:", C_DARK);
+    draw_str(x + 106, y + 146, au_name[0] ? au_name : snd_busy() ? "(tones)" : "(nothing)", C_TEXT);
+    const struct au_voice *v = &au_v[1];
+    int pct = v->on && v->n ? (int)((v->pos >> 16) * 100 / v->n) : 0;
+    rect(x + 10, y + 162, w - 20, 10, C_LIGHT); frame(x + 10, y + 162, w - 20, 10, C_DARK);
+    rect(x + 11, y + 163, (w - 22) * pct / 100, 8, RGB(60, 110, 220));
+    if (v->on && v->rs) { u32 rate = v->rs * 375u / 512u; u32 sec = (v->pos >> 16) / (rate ? rate : 1), tot = v->n / (rate ? rate : 1); drawf(x + 10, y + 176, C_DARK, "%u:%02u / %u:%02u", sec / 60, sec % 60, tot / 60, tot % 60); }
+    draw_str(x + 10, y + 196, "Level", C_DARK);
+    rect(x + 56, y + 196, w - 66, 8, C_LIGHT); frame(x + 56, y + 196, w - 66, 8, C_DARK);
+    int lv = (w - 68) * au_peak / 32768; rect(x + 57, y + 197, lv, 6, au_peak > 29000 ? RGB(210, 50, 40) : RGB(60, 170, 70));
+    draw_str(x + 10, y + 214, snd_msg[0] ? snd_msg : "Open a .wav in the File Manager to play it here.", snd_msg[0] ? RGB(190, 20, 20) : C_DARK);
+}
+static void sound_click(int rx, int ry) {
+    if (inrect(rx, ry, 66, 52, 24, 20)) sound_set_vol(au_vol - 5);
+    else if (inrect(rx, ry, SN_BAR_X + SN_BAR_W + 6, 52, 24, 20)) sound_set_vol(au_vol + 5);
+    else if (inrect(rx, ry, SN_BAR_X, 52, SN_BAR_W, 20)) sound_set_vol((rx - SN_BAR_X) * 100 / SN_BAR_W);
+    else if (inrect(rx, ry, 10, 84, 80, 12)) { au_mute ^= 1; settings_save(); }
+    else if (inrect(rx, ry, 110, 84, 130, 12)) { au_chime ^= 1; settings_save(); }
+    else if (inrect(rx, ry, 10, 108, 84, 24)) { snd_stop(); snd_msg[0] = 0; snd_beep(440, 500, 60); if (!au_ok) kstrcpy(snd_msg, "No sound card found.", sizeof snd_msg); }
+    else if (inrect(rx, ry, 102, 108, 84, 24)) { snd_stop(); snd_msg[0] = 0; snd_play_string(snd_demo_notes, 50); if (!au_ok) kstrcpy(snd_msg, "No sound card found.", sizeof snd_msg); }
+    else if (inrect(rx, ry, 194, 108, 84, 24)) { snd_stop(); snd_msg[0] = 0; }
+}
+static void sound_key(int k) {
+    if (k == K_UP) sound_set_vol(au_vol + 5);
+    else if (k == K_DOWN) sound_set_vol(au_vol - 5);
+    else if (k == 'm' || k == 'M') { au_mute ^= 1; settings_save(); }
+    else if (k == ' ') snd_stop();
 }
 
 /* ------------------------------------------------------------------ */
@@ -3477,8 +3586,8 @@ static void install_click(int rx, int ry) {
 static char set_msg[40];
 
 static void settings_save(void) {
-    char b[64];
-    int n = ksnprintf(b, sizeof b, "theme=%d\nicons=%d\nterm=%d\n", th_id, show_icons, term_color_idx);
+    char b[96];
+    int n = ksnprintf(b, sizeof b, "theme=%d\nicons=%d\nterm=%d\nvol=%d\nmute=%d\nchime=%d\n", th_id, show_icons, term_color_idx, au_vol, au_mute, au_chime);
     int sd = sys_dir();
     int i = fs_create_in(sd, "SETTINGS.CFG");
     if (i < 0) { kstrcpy(set_msg, "Not saved (disk full)", sizeof set_msg); return; }
@@ -3490,9 +3599,12 @@ static void settings_load(void) {
     int i = fs_find_in(sys_dir(), "SETTINGS.CFG");
     if (i < 0) i = fs_find("SETTINGS.CFG");
     if (i < 0) return;
-    char b[65]; u32 n = fsdir[i].size > 64 ? 64 : fsdir[i].size;
+    char b[97]; u32 n = fsdir[i].size > 96 ? 96 : fsdir[i].size;
     memcpy(b, fsdata[i], n); b[n] = 0;
     for (char *p = b; *p;) {
+        if (!memcmp(p, "vol=", 4)) { int v = 0; for (const char *q = p + 4; *q >= '0' && *q <= '9'; q++) v = v * 10 + (*q - '0'); if (v <= 100) au_vol = v; }
+        else if (!memcmp(p, "mute=", 5) && (p[5] == '0' || p[5] == '1')) au_mute = p[5] - '0';
+        else if (!memcmp(p, "chime=", 6) && (p[6] == '0' || p[6] == '1')) au_chime = p[6] - '0';
         char v = (p[0] && p[1] && p[2] && p[3] && p[4] && p[5]) ? p[6] : 0;
         if (!memcmp(p, "theme=", 6) && v >= '0' && v < '0' + N_THEMES) th_id = v - '0';
         else if (!memcmp(p, "icons=", 6) && (v == '0' || v == '1')) show_icons = v - '0';
@@ -5254,6 +5366,7 @@ static void app_draw(int a, int x, int y, int w, int h) {
     case A_OPENWITH: ow_draw(x, y, w, h); break;
     case A_HEX: hex_draw(x, y, w, h); break;
     case A_IMG: img_draw(x, y, w, h); break;
+    case A_SOUND: sound_draw(x, y, w, h); break;
     default:
         if (a >= A_EXT0) { xdraw = 1; xox = x; xoy = y; xcall(a, EV_DRAW, 0, 0, 0, 0); xdraw = 0; }
     }
@@ -5272,6 +5385,7 @@ static void app_click(int a, int rx, int ry) {
     case A_BROWSER: br_click(rx, ry); break;
     case A_OPENWITH: ow_click(rx, ry); break;
     case A_HEX: hex_click(rx, ry); break;
+    case A_SOUND: sound_click(rx, ry); break;
     default: if (a >= A_EXT0) xcall(a, EV_CLICK, rx, ry, 0, 1);
     }
 }
@@ -5283,6 +5397,7 @@ static void app_key(int a, int k) {
     else if (a == A_FILES) files_key(k);
     else if (a == A_OPENWITH) ow_key(k);
     else if (a == A_HEX) hex_key(k);
+    else if (a == A_SOUND) sound_key(k);
     else if (a >= A_EXT0) xcall(a, EV_KEY, 0, 0, k, 0);
 }
 
@@ -5375,7 +5490,7 @@ static int start_open;
 #define SM_W 200
 #define SM_ITEM 24
 #define SM_HEAD 30
-#define SM_N (N_PIN + 2)
+#define SM_N (N_PIN + 3)
 #define SM_H (SM_HEAD + SM_N * SM_ITEM + 6)
 
 static void theme_apply(int id) {
@@ -5589,11 +5704,12 @@ static void draw_startmenu(void) {
                                     RGB(40, 100, 220), RGB(80, 160, 80), RGB(140, 146, 160), RGB(60, 170, 70), RGB(90, 100, 120), RGB(40, 110, 220) };
     for (int i = 0; i < SM_N; i++) {
         int iy = sm_y + SM_HEAD + i * SM_ITEM;
-        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Restart" : "Shut Down";
-        if (i == N_PIN) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
+        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "Restart" : "Shut Down";
+        if (i == N_PIN + 1) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
         int hot = inrect(mx, my, sm_x, iy, SM_W, SM_ITEM);
         if (hot) rect(sm_x + 2, iy, SM_W - 4, SM_ITEM, th->menu_hl);
         if (i < N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, bc[i]); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
+        else if (i == N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, RGB(150, 70, 200)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         draw_str(sm_x + 34, iy + 8, t, hot ? th->menu_hl_fg : th->menu_fg);
     }
 }
@@ -5615,7 +5731,8 @@ static int drag_app = -1, drag_dx, drag_dy, press_app = -1;
 
 static void start_item(int i) {
     if (i < N_PIN) open_app(i);
-    else if (i == N_PIN) reboot_now();
+    else if (i == N_PIN) open_app(A_SOUND);
+    else if (i == N_PIN + 1) reboot_now();
     else power_off();
 }
 static void toggle_app(int a) {
@@ -5791,6 +5908,7 @@ static void setup_build(void) {                                   /* what the Se
 }
 static void setup_finish(void) {
     setup_active = 0;
+    snd_chime();
     open_app(A_TERM);
     tprintf("Welcome, %s.\n", sys_user);
     startup_run();
@@ -5906,8 +6024,9 @@ static int lg_active, lg_boot;
 static char lg_pw[20], lg_msg[40];
 static void login_start(int boot) { lg_active = 1; lg_boot = boot; lg_pw[0] = 0; lg_msg[0] = 0; }
 static void login_try(void) {
-    if (pw_hash(lg_pw) != sys_pass) { kstrcpy(lg_msg, "The password is incorrect.", sizeof lg_msg); lg_pw[0] = 0; return; }
+    if (pw_hash(lg_pw) != sys_pass) { kstrcpy(lg_msg, "The password is incorrect.", sizeof lg_msg); lg_pw[0] = 0; snd_error(); return; }
     lg_active = 0; lg_pw[0] = 0;
+    snd_chime();
     if (lg_boot) { open_app(A_TERM); tprintf("Welcome back, %s.\n", sys_user); startup_run(); }
 }
 static void login_draw(void) {
@@ -6045,7 +6164,7 @@ static int prev_btn;
 static void os_events(void) {
     xapp_reap();
     input_poll();
-    net_poll(); tjob_tick(); br_check(); inst_tick();
+    net_poll(); tjob_tick(); br_check(); inst_tick(); audio_pump();
     int k;
     while ((k = kq_pop())) {
         if (cmd_mode) { term_key(k); continue; }
@@ -6105,6 +6224,7 @@ static void os_init(u32 magic, const u32 *mbi) {
     settings_load();
     int have_user = user_load(); g_have_user = have_user;
     net_init();
+    audio_init();
     splash(80, "Files and settings");
     theme_apply(th_id);
     splash(100, "Desktop");
@@ -6114,6 +6234,7 @@ static void os_init(u32 magic, const u32 *mbi) {
     if (have_user && sys_pass) { login_start(1); return; }                          /* password set: login screen first */
     if (!have_user && fs_on_disk && !safe_mode) { setup_start(); return; }     /* first start: Setup */
     open_app(A_TERM);
+    snd_chime();
     startup_run();
     if (fs_on_disk && fs_ver == 1) tputs("Your LeactedFS disk is the old small version.\nType fsupgrade for 64 files of 128 KB.\n");
 }

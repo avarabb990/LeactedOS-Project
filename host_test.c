@@ -64,6 +64,68 @@ static void cmd(const char *s) { typestr(s); app_key(A_TERM, '\n'); }
 static void click(int x, int y) { on_press(x, y); on_release(); }
 static void frame_out(const char *fn) { ticks += 25; os_draw(); ppm(fn); }
 
+
+/* ---- fake PCI bus + Intel AC97 card for the audio driver ---- */
+#define AC_NAM 0xC000
+#define AC_NABM 0xC400
+static int ac_present; static u32 ac_pciaddr, ac_pcicmd;
+static u16 ac_nam[128]; static u8 ac_reg[0x80];
+static i16 *ac_cap; static long ac_ncap;
+static u32 ac_get(const u8 *r, int sz) { u32 v = 0; for (int i = 0; i < sz; i++) v |= (u32)r[i] << (8 * i); return v; }
+static u32 ac_in(u16 p, int sz) {
+    if (p == 0xCF8) return ac_pciaddr;
+    if (p == 0xCFC) {
+        int bus = (ac_pciaddr >> 16) & 255, dev = (ac_pciaddr >> 11) & 31, fn = (ac_pciaddr >> 8) & 7, off = ac_pciaddr & 0xFC;
+        if (!ac_present || bus != 0 || dev != 4 || fn != 0) return 0xFFFFFFFFu;
+        switch (off) { case 0: return 0x24158086u; case 4: return ac_pcicmd; case 8: return 0x04010002u; case 0x10: return AC_NAM | 1; case 0x14: return AC_NABM | 1; }
+        return 0;
+    }
+    if (ac_present && p >= AC_NAM && p < AC_NAM + 0x100) return ac_nam[(p - AC_NAM) / 2];
+    if (ac_present && p >= AC_NABM && p < AC_NABM + 0x80) { int o = p - AC_NABM; if (o == 0x30) return 0x100; return ac_get(ac_reg + o, sz); }
+    return 0;
+}
+static void ac_out(u16 p, int sz, u32 v) {
+    if (p == 0xCF8) { ac_pciaddr = v; return; }
+    if (p == 0xCFC) { if (((ac_pciaddr >> 11) & 31) == 4 && (ac_pciaddr & 0xFC) == 4) ac_pcicmd = v; return; }
+    if (ac_present && p >= AC_NAM && p < AC_NAM + 0x100) { ac_nam[(p - AC_NAM) / 2] = (u16)v; return; }
+    if (ac_present && p >= AC_NABM && p < AC_NABM + 0x80) {
+        int o = p - AC_NABM;
+        for (int i = 0; i < sz; i++) ac_reg[o + i] = (u8)(v >> (8 * i));
+        if (o == 0x1B) {
+            if (v & 2) { memset(ac_reg + 0x10, 0, 0x10); ac_reg[0x16] = 1; ac_reg[0x1B] = 0; }     /* reset: registers clear, halted */
+            else if (v & 1) ac_reg[0x16] &= ~1;                                                     /* run */
+        }
+    }
+}
+/* let the card consume n buffers (each 1024 frames) */
+static void ac_play(int n) {
+    while (n-- > 0) {
+        if (!(ac_reg[0x1B] & 1) || (ac_reg[0x16] & 1)) return;
+        u32 bd = ac_get(ac_reg + 0x10, 4); int civ = ac_reg[0x14], lvi = ac_reg[0x15];
+        const u8 *e = (const u8 *)&au_dma + bd + civ * 8;
+        u32 addr = ac_get(e, 4), len = ac_get(e + 4, 2);
+        assert(len == AU_FRAMES * 2 && addr == (u32)((u8 *)au_dma.buf[civ] - (u8 *)&au_dma));
+        if (ac_ncap + (long)len < 4000000) { memcpy(ac_cap + ac_ncap, au_dma.buf[civ], len * 2); ac_ncap += (long)len; }
+        if (civ == lvi) { ac_reg[0x16] |= 1; ac_reg[0x1B] &= ~1; } else ac_reg[0x14] = (u8)((civ + 1) & 31);
+    }
+}
+static void run_audio(int pumps) { for (int i = 0; i < pumps; i++) { audio_pump(); ac_play(2); } }
+static int cap_cross(long from_frame, long frames) {                     /* sign changes of the left channel */
+    int c = 0, last = 0;
+    for (long i = from_frame; i < from_frame + frames && (i + 1) * 2 <= ac_ncap; i++) { int v = ac_cap[i * 2]; if (v > 50 || v < -50) { int sg = v > 0 ? 1 : -1; if (last && sg != last) c++; last = sg; } }
+    return c;
+}
+static int cap_peak(long from_frame, long frames, int ch) {
+    int m = 0; for (long i = from_frame; i < from_frame + frames && (i + 1) * 2 <= ac_ncap; i++) { int v = ac_cap[i * 2 + ch]; if (v < 0) v = -v; if (v > m) m = v; } return m;
+}
+static void mkwav(u8 *b, u32 *len, int ch, int bits, u32 rate, int fmt, const u8 *pcm, u32 n) {
+    memcpy(b, "RIFF", 4); memcpy(b + 8, "WAVEfmt ", 8);
+    u32 v = 16; memcpy(b + 16, &v, 4); b[20] = (u8)fmt; b[21] = 0; b[22] = (u8)ch; b[23] = 0; memcpy(b + 24, &rate, 4);
+    v = rate * (u32)ch * (u32)bits / 8; memcpy(b + 28, &v, 4); b[32] = (u8)(ch * bits / 8); b[33] = 0; b[34] = (u8)bits; b[35] = 0;
+    memcpy(b + 36, "data", 4); memcpy(b + 40, &n, 4); memcpy(b + 44, pcm, n);
+    v = 36 + n; memcpy(b + 4, &v, 4); *len = 44 + n;
+}
+
 int main(void) {
     fakedisk[0] = calloc(20000, 512); fakesect[0] = 20000;               /* C: blank */
     fakedisk[1] = loadimg("tests/out/fat16.img", &fakesect[1]);        /* D: FAT16 with MBR */
@@ -625,7 +687,7 @@ int main(void) {
     assert(wins[A_OPENWITH].open && ow_rec == 3 && ow_sel == 3);
     ow_launch(); assert(wins[A_OPENWITH].open && !strcmp(ow_msg, "Not a LeactedOS app (bad signature)"));
     frame_out("t37_openwith_error.ppm");
-    ow_key(K_UP); assert(ow_sel == 2); ow_key(K_DOWN); ow_key(K_DOWN); assert(ow_sel == 3);
+    ow_key(K_UP); assert(ow_sel == 2); ow_key(K_DOWN); assert(ow_sel == 3); ow_key(K_DOWN); assert(ow_sel == 4); ow_key(K_DOWN); assert(ow_sel == 4); ow_key(K_UP); assert(ow_sel == 3);
     close_app(A_OPENWITH);
     fm_sel = find_ent("HELLO.LAPP"); fm_open_sel(); assert(ow_rec == 3);
     frame_out("t38_openwith_app.ppm");
@@ -1148,6 +1210,86 @@ int main(void) {
     os_init(0x2BADB002, mb);
     assert(recovery_mode && rec_active && !setup_active && !wins[A_TERM].open);
     rec_active = recovery_mode = 0;
+    }
+    /* audio */
+    {
+    ac_cap = calloc(4000000, 2);
+    host_io_in = ac_in; host_io_out = ac_out;
+    ac_present = 0; assert(!audio_init() && !au_ok);
+    tclear(); cmd("beep 440 100"); assert(term_has("No sound card")); tclear(); cmd("play demo"); assert(term_has("No sound card"));
+    ac_present = 1; assert(audio_init() && au_ok && strstr(au_card, "Intel AC97") && (ac_pcicmd & 5) == 5);
+    assert(ac_nam[1] == 0 && ac_nam[0x18 / 2] == 0x0808 && (ac_get(ac_reg + 0x2C, 4) & 2));
+    /* a beep goes through the DMA ring */
+    au_vol = 70; au_mute = 0; ac_ncap = 0;
+    snd_beep(1000, 100, 100); assert(snd_busy());
+    audio_pump(); assert(au_run && ac_reg[0x1B] == 1 && ac_reg[0x15] == AU_START - 1 && ac_get(ac_reg + 0x10, 4) == (u32)((u8 *)au_dma.bdl - (u8 *)&au_dma));
+    ac_play(2); run_audio(8);
+    { int cr = cap_cross(600, 3500); assert(cr >= 140 && cr <= 150); int pk = cap_peak(600, 3500, 0); assert(pk > 5000 && pk < 6600 && pk == cap_peak(600, 3500, 1)); }
+    assert(!snd_busy());
+    { long before = ac_ncap; run_audio(70); assert(!au_run && ac_reg[0x1B] == 0 && ac_ncap > before); }      /* idle: the card is stopped again */
+    /* note strings and the sequencer */
+    ac_ncap = 0; assert(snd_play_string("C4:100 R:50 A4:100", 50) == 3 && snd_play_string("H9", 50) < 0 && snd_play_string("C4:5", 50) < 0 && snd_play_string("", 50) < 0);
+    snd_play_string("C4:100 R:50 A4:100", 50); run_audio(12);
+    { int c1 = cap_cross(600, 3600), c2 = cap_cross(4800 + 600, 3000), c3 = cap_cross(7200 + 600, 3600); assert(c1 >= 37 && c1 <= 42 /* 262 Hz */); (void)c2; assert(c3 >= 62 && c3 <= 70 /* 440 Hz */); assert(cap_peak(4900, 1800, 0) == 0 /* the rest */); }
+    { const char *e; assert(snd_note_hz("A4", &e) == 440 && snd_note_hz("C5", &e) == 524 && snd_note_hz("C3", &e) == 131 && snd_note_hz("R", &e) == 0 && snd_note_hz("A#4", &e) == 466); }
+    /* volume and mute */
+    snd_stop(); run_audio(70); ac_ncap = 0; au_vol = 35; snd_beep(500, 100, 100); run_audio(8); { int pk = cap_peak(600, 3500, 0); assert(pk > 2500 && pk < 3200); }
+    snd_stop(); run_audio(70); ac_ncap = 0; au_mute = 1; snd_beep(500, 100, 100); run_audio(8); assert(cap_peak(0, 4000, 0) == 0 && cap_peak(0, 4000, 1) == 0); au_mute = 0; au_vol = 70;
+    /* WAV: 24 kHz stereo 16 bit, left 440 Hz, right silent */
+    {
+    static u8 pcm[24000 * 4 / 5], wav[24000 * 4 / 5 + 64]; u32 wl;
+    for (int i = 0; i < 4800; i++) { i16 v = (i16)(((i * 880 / 24000) & 1) ? 20000 : -20000); memcpy(pcm + i * 4, &v, 2); pcm[i * 4 + 2] = pcm[i * 4 + 3] = 0; }
+    mkwav(wav, &wl, 2, 16, 24000, 1, pcm, sizeof pcm);
+    snd_stop(); run_audio(70); ac_ncap = 0; assert(!snd_play_wav(wav, wl, "TEST.WAV") && au_v[1].on && !strcmp(au_name, "TEST.WAV"));
+    run_audio(12);
+    int cr = cap_cross(400, 8000); assert(cr >= 140 && cr <= 150);                                    /* 440 Hz for 0.2 s: ~88 cycles... counts both zero crossings in 8000 frames */
+    int pkl = cap_peak(400, 8000, 0), pkr = cap_peak(400, 8000, 1); assert(pkl > 12000 && pkl < 14500 && pkr == 0);   /* 20000 * 70 % */
+    assert(!au_v[1].on);
+    u8 bad[64]; memcpy(bad, wav, 64); assert(snd_play_wav(bad, 30, 0) && snd_play_wav((u8 *)"RIFFxxxxWAVEfmt ", 44 > 16 ? 16 : 0, 0));
+    mkwav(wav, &wl, 2, 16, 24000, 2, pcm, 100); assert(strstr(snd_play_wav(wav, wl, 0), "PCM"));
+    mkwav(wav, &wl, 3, 16, 24000, 1, pcm, 100); assert(snd_play_wav(wav, wl, 0));
+    mkwav(wav, &wl, 1, 16, 1000, 1, pcm, 100); assert(strstr(snd_play_wav(wav, wl, 0), "rate"));
+    u8 m8[800]; for (int i = 0; i < 800; i++) m8[i] = (u8)(128 + ((i / 8) & 1 ? 100 : -100));            /* 8 bit mono 8 kHz square */
+    mkwav(wav, &wl, 1, 8, 8000, 1, m8, sizeof m8); snd_stop(); run_audio(70); assert(!snd_play_wav(wav, wl, "M8.WAV")); ac_ncap = 0; run_audio(4);
+    assert(cap_peak(0, 3000, 0) > 7000 && cap_peak(0, 3000, 0) == cap_peak(0, 3000, 1));              /* mono is played on both sides */
+    }
+    /* underrun: the card halts, the driver restarts the stream */
+    snd_beep(300, 400, 50); audio_pump(); ac_reg[0x16] |= 1; ac_reg[0x1B] &= ~1; audio_pump(); assert(ac_reg[0x1B] & 1 && !(ac_reg[0x16] & 1));
+    snd_stop(); run_audio(70);
+    /* settings are saved and restored */
+    au_vol = 33; au_mute = 1; au_chime = 0; settings_save(); au_vol = 70; au_mute = 0; au_chime = 1; settings_load(); assert(au_vol == 33 && au_mute == 1 && au_chime == 0);
+    au_vol = 70; au_mute = 0; au_chime = 1; settings_save();
+    /* terminal commands */
+    tclear(); cmd("volume 40"); assert(au_vol == 40 && term_has("Volume 40%")); cmd("mute"); assert(au_mute); cmd("unmute"); assert(!au_mute); cmd("volume 70");
+    tclear(); cmd("beep 99999"); assert(term_has("Usage: beep") && !snd_busy());
+    tclear(); cmd("beep 880 100"); assert(snd_busy()); snd_stop();
+    tclear(); cmd("play C4:100 E4:100"); assert(term_has("Playing notes")); snd_stop();
+    tclear(); cmd("play demo"); assert(term_has("demo tune") && snd_busy()); cmd("play stop"); assert(!snd_busy());
+    tclear(); cmd("play nothing.wav"); assert(term_has("Not found") || term_has("Not a file"));
+    { static u8 pcm[2000], wav[2100]; u32 wl; for (int i = 0; i < 1000; i++) { i16 v = (i & 8) ? 8000 : -8000; memcpy(pcm + i * 2, &v, 2); }
+      mkwav(wav, &wl, 1, 16, 8000, 1, pcm, 2000); int fi = fs_create("BEEP.WAV"); assert(fi >= 0); fs_store(fi, wav, wl);
+      tclear(); cmd("play BEEP.WAV"); assert(term_has("Playing BEEP.WAV") && au_v[1].on && !strcmp(au_name, "BEEP.WAV")); snd_stop();
+      /* File Manager -> Open With -> Sound Player */
+      open_app(A_FILES); fm_pick_drive(fs_on_disk ? fs_drive : FM_RAM); fm_refresh(); fm_sel = find_ent("BEEP.WAV"); assert(fm_sel >= 0); fm_open_sel();
+      assert(wins[A_OPENWITH].open && ow_rec == 4 && ow_sel == 4); ow_launch(); assert(wins[A_SOUND].open && au_v[1].on && !strcmp(au_name, "BEEP.WAV"));
+      fs_delete(fi); }
+    /* the Sound window */
+    wins[A_SOUND].open = 1; raise_app(A_SOUND);
+    { int cx = CX(A_SOUND), cy = CY(A_SOUND); au_vol = 50; au_mute = 0;
+      (void)cx; (void)cy;
+      sound_click(SN_BAR_X + SN_BAR_W + 8, 60); assert(au_vol == 55); sound_click(68, 60); assert(au_vol == 50);
+      sound_click(SN_BAR_X + SN_BAR_W / 2, 60); assert(au_vol == 50 || au_vol == 49 || au_vol == 51);
+      sound_click(12, 88); assert(au_mute); sound_click(12, 88); assert(!au_mute);
+      sound_click(112, 88); assert(!au_chime); sound_click(112, 88); assert(au_chime);
+      sound_click(20, 112); assert(snd_busy()); sound_click(200, 112); assert(!snd_busy()); sound_click(110, 112); assert(snd_busy()); sound_click(200, 112);
+      sound_key(K_UP); assert(au_vol > 50 - 1); sound_key(K_DOWN); sound_key('m'); assert(au_mute); sound_key('m');
+      snd_beep(600, 1000, 90); run_audio(3); frame_out("t58_sound.ppm"); snd_stop(); close_app(A_SOUND); }
+    /* start menu entry, chime, error sound */
+    start_item(N_PIN); assert(wins[A_SOUND].open); close_app(A_SOUND);
+    snd_stop(); au_chime = 1; snd_chime(); assert(snd_busy()); snd_stop(); au_chime = 0; snd_chime(); assert(!snd_busy()); au_chime = 1;
+    snd_error(); assert(snd_busy()); snd_stop();
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    host_io_in = 0; host_io_out = 0; ac_present = 0;
     }
     printf("ALL HOST TESTS PASSED\n");
     return 0;
