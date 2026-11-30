@@ -123,3 +123,10 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * Terminal: `tls` (status), `tls verify off|on` (off = encrypted but not authenticated, for self-signed test servers). `proxy on` still sends https through the old gateway.
 * Not supported: TLS 1.3-only servers, client certificates, revocation checks, session resumption. Entropy comes from timers (fine for a hobby OS, not for secrets that matter).
 * Tests: `sh tests/run_all.sh` runs crypto known-answer tests, a check of the root table against the CA bundle, and the TLS client against a real `openssl s_server` (RSA, ECDSA, P-384, wrong host, expired, untrusted, 300 KB download).
+
+## v21: copy / paste, shortcuts and the Desktop folder
+* **File Manager:** new **Copy**, **Cut**, **Paste** and **Shortcut** buttons, also Ctrl+C / Ctrl+X / Ctrl+V. Works for files and whole folders on LeactedFS; files from FAT drives can be copied in. A name that already exists becomes `NAME (2).TXT`. System files are protected, and a folder cannot be pasted into itself.
+* **The desktop shows your Desktop folder.** Everything in `USERS\you\Desktop` appears as an icon next to the built-in ones (folders first, then by name). Double-click opens it: text in Notepad, `.wav` in Sound, `.bmp` in the Image Viewer, `.lapp` and other files through Open With, folders in the File Manager.
+* **Shortcuts** are `.LNK` files with a little arrow on the icon. They point to a file, a folder or an app. Make them with the **Shortcut** button (File Manager), the terminal (`shortcut FILE [NAME]`, `shortcut app:Notepad`), or by right-clicking an app in the Start menu > *Add to desktop*.
+* **Right-click** on the desktop: Paste, New folder, New text file, Open Desktop folder. On a desktop icon: Open, Copy, Cut, Delete. Click the desktop and use Ctrl+C / Ctrl+X / Ctrl+V / Delete on the selected icon.
+* Up to 16 desktop items fit (12 in the Unity theme); the rest stay in the folder. *Show desktop icons* in Settings hides them all.

@@ -31,6 +31,7 @@ static int term_has(const char *needle) {
     return 0;
 }
 static void term_dump(void) { for (int r = 0; r < TB; r++) if (tg[r][0]) fprintf(stderr, "| %s\n", tg[r]); }
+static int fm_btn_x(int i) { int x = 6; for (int k = 0; k < i; k++) x += fm_bw[k] + 4; return x; }
 static int find_ent(const char *n) { for (int i = 0; i < fm_n; i++) if (!strcmp(fm_ents[i].name, n)) return i; return -1; }
 static void ppm(const char *fn) {
     FILE *f = fopen(fn, "wb"); fprintf(f, "P6\n%d %d\n255\n", W, H);
@@ -398,16 +399,16 @@ int main(void) {
 
     /* import a FAT file into LeactedFS (C:) and make sure it was saved to the drive */
     click(fx + 20, fy + 34 + 1 * 36 + 10); assert(fm_drive == 1);
-    fm_sel = find_ent("notes.md"); click(fx + 68 + 10, CH(A_FILES) + fy - 22 + 5);   /* Import button */
+    fm_sel = find_ent("notes.md"); click(fx + fm_btn_x(1) + 8, CH(A_FILES) + fy - 22 + 5);   /* Import button */
     assert(fs_find("NOTES.MD") >= 0 && !strncmp((char *)fsdata[fs_find("NOTES.MD")], "# lowercase 8.3 name\n", 21));
     memset(fsdir, 0, sizeof fsdir); memset(fsdata, 0, sizeof fsdata); fs_load(); assert(fs_find("NOTES.MD") >= 0);
     fm_sel = find_ent("big.bin"); fm_import(); assert(fsdir[fs_find("BIG.BIN")].size == 10000);   /* v2: no more 4 KB cut */
     { long en; u8 *ex = readfile("tests/out/exp_big.bin", &en); assert(en == 10000 && !memcmp(fsdata[fs_find("BIG.BIN")], ex, 10000)); free(ex); }
     /* LeactedFS view: new + delete via buttons */
     click(fx + 20, fy + 34 + 0 * 36 + 10); assert(fm_drive == 0 && fm_is_leacted());
-    int before = fm_n; click(fx + 196 + 10, CH(A_FILES) + fy - 22 + 5); assert(fm_n == before + 1 && wins[A_NOTE].open);
+    int before = fm_n; click(fx + fm_btn_x(3) + 8, CH(A_FILES) + fy - 22 + 5); assert(fm_n == before + 1 && wins[A_NOTE].open);
     close_app(A_NOTE);
-    fm_sel = find_ent("NEW1.TXT"); click(fx + 134 + 10, CH(A_FILES) + fy - 22 + 5); assert(find_ent("NEW1.TXT") < 0);
+    fm_sel = find_ent("NEW1.TXT"); click(fx + fm_btn_x(2) + 8, CH(A_FILES) + fy - 22 + 5); assert(find_ent("NEW1.TXT") < 0);
     /* unformatted/empty & delete refusal on FAT */
     click(fx + 20, fy + 34 + 2 * 36 + 10); fm_sel = 0; fm_delete(); assert(!strncmp(fm_msg, "Only LeactedFS", 14));
     frame_out("t25_files_fat32_msg.ppm");
@@ -1290,6 +1291,103 @@ int main(void) {
     snd_error(); assert(snd_busy()); snd_stop();
     for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
     host_io_in = 0; host_io_out = 0; ac_present = 0;
+    }
+
+    /* ================= v21: copy / cut / paste, shortcuts, and the Desktop folder on the desktop ================= */
+    {
+    char old_user[FS_NAME]; memcpy(old_user, sys_user, sizeof old_user); strcpy(sys_user, "Tess");
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    int us = fs_find_dir(0, "USERS"); if (us < 0) us = fs_mkdir(0, "USERS");
+    int tu = fs_mkdir(us + 1, "Tess"); if (tu < 0) tu = fs_find_dir(us + 1, "Tess");
+    int docs = fs_mkdir(tu + 1, "Documents"), desk = fs_mkdir(tu + 1, "Desktop");
+    assert(docs >= 0 && desk >= 0 && user_sub("Desktop", 0) == desk);
+    int fa = fs_create_in(docs + 1, "A.TXT"); fs_store(fa, "hello", 5);
+    int sub = fs_mkdir(docs + 1, "SUB"); int fb = fs_create_in(sub + 1, "B.TXT"); fs_store(fb, "bee", 3);
+    clip.kind = 0; desk_n = 0; icon_sel = -1; show_icons = 1;
+    /* File Manager: goto, copy, paste, name clash, cut, folder copy */
+    fm_goto(docs); assert(wins[A_FILES].open && strstr(fm_path, "\\USERS\\TESS\\DOCUMENTS\\"));
+    assert(fm_depth == 3 && fm_n == 2);
+    fm_sel = find_ent("A.TXT"); files_key(3); assert(clip.kind == 1 && !clip.cut && clip.slot == fa && strstr(fm_msg, "Copied"));
+    fm_goto(desk); assert(fm_n == 0); files_key(22);
+    assert(strstr(fm_msg, "Pasted A.TXT") && fm_n == 1 && fm_sel == 0 && !memcmp(fsdata[fs_find_in(desk + 1, "A.TXT")], "hello", 5));
+    files_key(22); assert(fm_n == 2 && fs_find_in(desk + 1, "A (2).TXT") >= 0 && fsdir[fs_find_in(desk + 1, "A (2).TXT")].size == 5);
+    fm_goto(docs); assert(fs_find_in(docs + 1, "A.TXT") == fa);                 /* copying leaves the original */
+    fm_sel = find_ent("A.TXT"); files_key(24); assert(clip.cut); fm_goto(sub); files_key(22);
+    assert(fs_find_in(docs + 1, "A.TXT") < 0 && fs_find_in(sub + 1, "A.TXT") == fa && strstr(fm_msg, "Moved") && clip.kind == 0);
+    files_key(22); assert(strstr(fm_msg, "Nothing to paste"));
+    fm_goto(docs); fm_sel = find_ent("SUB"); fm_clip(0); fm_goto(desk); fm_paste();
+    { int d2 = fs_find_in(desk + 1, "SUB"); assert(d2 >= 0 && fs_isdir(d2) && fs_find_in(d2 + 1, "B.TXT") >= 0 && fs_find_in(d2 + 1, "A.TXT") >= 0
+          && !memcmp(fsdata[fs_find_in(d2 + 1, "B.TXT")], "bee", 3)); fs_delete_tree(d2); }
+    fm_goto(sub); fm_goto(docs); fm_sel = find_ent("SUB"); fm_clip(0); fm_goto(sub); fm_paste(); assert(strstr(fm_msg, "inside itself"));
+    fm_goto(docs); fm_sel = find_ent("SUB"); fm_clip(1); fm_goto(sub); fm_paste(); assert(strstr(fm_msg, "inside itself") && fs_find_in(docs + 1, "SUB") == sub);
+    /* system files are protected, FAT is read-only for cut */
+    { int sd = fs_find_dir(0, "SYSTEM"); if (sd >= 0) { open_app(A_FILES); fm_pick_drive(fs_on_disk ? fs_drive : FM_RAM); fm_sel = find_ent("SYSTEM"); clip.kind = 0; fm_clip(0); assert(clip.kind == 0 && strstr(fm_msg, "System")); } }
+    /* shortcuts: File Manager button, terminal */
+    fm_goto(sub); fm_sel = find_ent("A.TXT"); click(CX(A_FILES) + fm_btn_x(9) + 8, CY(A_FILES) + CH(A_FILES) - 22 + 5);
+    { int l = fs_find_in(desk + 1, "A.TXT.LNK"); { const char *want = "LNK1\npath:USERS\\TESS\\DOCUMENTS\\SUB\\A.TXT\n"; assert(l >= 0 && strstr(fm_msg, "Shortcut A.TXT.LNK") && fsdir[l].size == strlen(want) && !memcmp(fsdata[l], want, strlen(want))); }
+      int ref; assert(is_lnk(l) && lnk_info(l, &ref) == 2 && ref == fa); }
+    tclear(); cmd("shortcut app:notepad"); assert(term_has("NOTEPAD.LNK is on the Desktop") && fs_find_in(desk + 1, "NOTEPAD.LNK") >= 0);
+    tclear(); cmd("shortcut app:files FM"); assert(term_has("FM.LNK") && fs_find_in(desk + 1, "FM.LNK") >= 0);
+    tclear(); cmd("shortcut app:nothing"); assert(term_has("No app called"));
+    tclear(); cmd("shortcut"); assert(term_has("Usage: shortcut"));
+    tclear(); cmd("cd /USERS/Tess/Documents"); cmd("shortcut SUB MYSUB"); assert(term_has("MYSUB.LNK") && fs_find_in(desk + 1, "MYSUB.LNK") >= 0);
+    tclear(); cmd("shortcut nosuchfile"); assert(term_has("Not found")); cmd("cd /");
+    /* the Desktop folder shows up on the desktop: folders first, then by name, shortcuts with an arrow */
+    fs_mkdir(desk + 1, "Stuff");
+    desk_scan(); assert(desk_n >= 6 && fs_isdir(desk_slot[0]) && !strcmp(fsdir[desk_slot[0]].name, "STUFF"));
+    { int seen_file = 0; for (int i = 0; i < desk_n; i++) { if (!fs_isdir(desk_slot[i])) seen_file = 1; else assert(!seen_file); } }
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+    frame_out("t59_desktop_items.ppm");
+    assert(icon_x(N_ICONS) > icon_x(N_ICONS - 1) && icon_y(N_ICONS) == icon_y(0));
+    /* double-click: shortcut to an app, to a file, to a folder, plain folder, plain text file */
+    #define DESK_DBL(nm_) do { int _j = -1; desk_scan(); for (int q = 0; q < desk_n; q++) if (!strcmp(fsdir[desk_slot[q]].name, nm_)) _j = q; assert(_j >= 0); \
+        int _x = icon_x(N_ICONS + _j) + 20, _y = icon_y(N_ICONS + _j) + 10; ticks += 200; click(_x, _y); assert(icon_sel == N_ICONS + _j); click(_x, _y); } while (0)
+    DESK_DBL("NOTEPAD.LNK"); assert(wins[A_NOTE].open); close_app(A_NOTE);
+    DESK_DBL("A.TXT.LNK"); assert(wins[A_NOTE].open && nlen == 5 && !memcmp(nbuf, "hello", 5)); close_app(A_NOTE);
+    DESK_DBL("MYSUB.LNK"); assert(wins[A_FILES].open && strstr(fm_path, "SUB") && fm_n >= 1); close_app(A_FILES);
+    DESK_DBL("STUFF"); assert(wins[A_FILES].open && strstr(fm_path, "STUFF")); close_app(A_FILES);
+    DESK_DBL("A (2).TXT"); assert(wins[A_NOTE].open && nlen == 5); close_app(A_NOTE);
+    DESK_DBL("FM.LNK"); assert(wins[A_FILES].open); close_app(A_FILES);
+    /* a shortcut whose target is gone says so */
+    fs_delete(fa); { desk_msg[0] = 0; DESK_DBL("A.TXT.LNK"); assert(strstr(desk_msg, "no longer exists") && !wins[A_NOTE].open); }
+    /* right-click menus */
+    ticks += 500; on_rpress(600, 300); assert(ctx_on && ctx_n == 4 && ctx_act[0] == CA_PASTE && !ctx_enabled(CA_PASTE)); frame_out("t60_context.ppm");
+    on_press(ctx_x + 20, ctx_y + 2 + 1 * CTX_ITEM + 5); assert(!ctx_on && fs_find_in(desk + 1, "NEW FOLDER") >= 0);
+    on_rpress(600, 300); on_press(ctx_x + 20, ctx_y + 2 + 2 * CTX_ITEM + 5); assert(fs_find_in(desk + 1, "NEW.TXT") >= 0);
+    on_rpress(600, 300); on_press(ctx_x + 20, ctx_y + 2 + 3 * CTX_ITEM + 5); assert(wins[A_FILES].open && strstr(fm_path, "DESKTOP")); close_app(A_FILES);
+    on_rpress(600, 300); on_press(5, 5); assert(!ctx_on);                       /* a click elsewhere just closes it */
+    { int j = -1; desk_scan(); for (int q = 0; q < desk_n; q++) if (!strcmp(fsdir[desk_slot[q]].name, "NEW.TXT")) j = q;
+      on_rpress(icon_x(N_ICONS + j) + 20, icon_y(N_ICONS + j) + 10); assert(ctx_on && ctx_n == 4 && ctx_act[0] == CA_OPEN && icon_sel == N_ICONS + j && ctx_arg == desk_slot[j]);
+      on_press(ctx_x + 20, ctx_y + 2 + 1 * CTX_ITEM + 5); assert(clip.kind == 1 && !clip.cut && clip.slot == desk_slot[j]);   /* Copy */
+      on_rpress(600, 300); assert(ctx_enabled(CA_PASTE)); on_press(ctx_x + 20, ctx_y + 2 + 0 * CTX_ITEM + 5); assert(fs_find_in(desk + 1, "NEW (2).TXT") >= 0);  /* Paste */
+      desk_scan(); j = -1; for (int q = 0; q < desk_n; q++) if (!strcmp(fsdir[desk_slot[q]].name, "NEW (2).TXT")) j = q;
+      on_rpress(icon_x(N_ICONS + j) + 20, icon_y(N_ICONS + j) + 10); on_press(ctx_x + 20, ctx_y + 2 + 3 * CTX_ITEM + 5);          /* Delete */
+      assert(fs_find_in(desk + 1, "NEW (2).TXT") < 0); }
+    /* start menu: right-click an app -> Add to desktop */
+    start_open = 1; on_rpress(sm_x + 20, sm_y + SM_HEAD + 2 * SM_ITEM + 5); assert(ctx_on && ctx_n == 1 && ctx_act[0] == CA_TODESK && ctx_arg == A_PAINT);
+    on_press(ctx_x + 20, ctx_y + 8); assert(fs_find_in(desk + 1, "PAINT.LNK") >= 0 && !start_open);
+    start_open = 1; on_rpress(sm_x + 20, sm_y + SM_HEAD + N_PIN * SM_ITEM + 5); on_press(ctx_x + 20, ctx_y + 8); assert(fs_find_in(desk + 1, "SOUND.LNK") >= 0);
+    { int ref, l = fs_find_in(desk + 1, "SOUND.LNK"); assert(lnk_info(l, &ref) == 1 && ref == A_SOUND); }
+    /* keyboard on the desktop: copy, paste, delete (a folder with files asks twice) */
+    { int j = -1; desk_scan(); for (int q = 0; q < desk_n; q++) if (!strcmp(fsdir[desk_slot[q]].name, "STUFF")) j = q;
+      click(icon_x(N_ICONS + j) + 20, icon_y(N_ICONS + j) + 10); assert(desk_focus);
+      fs_store(fs_create_in(desk + 1 + 0, "KEY.TXT"), "k", 1);
+      desk_key(3); assert(clip.kind == 1); desk_key(22); assert(fs_find_in(desk + 1, "STUFF (2)") >= 0);
+      fs_store(fs_create_in(fs_find_in(desk + 1, "STUFF") + 1, "IN.TXT"), "x", 1);
+      desk_key(K_DEL); assert(strstr(desk_msg, "Delete it again") && fs_find_in(desk + 1, "STUFF") >= 0);
+      desk_key(K_DEL); assert(fs_find_in(desk + 1, "STUFF") < 0 && fs_find_in(fs_find_in(desk + 1, "STUFF (2)") + 1, "IN.TXT") < 0); }
+    click(300, 200); /* a click on a window or the desktop moves keyboard focus: typing goes to the window again */
+    open_app(A_TERM); click(CX(A_TERM) + 20, CY(A_TERM) + 20); assert(!desk_focus); close_app(A_TERM);
+    /* too many items: only what fits on the screen is shown */
+    for (int i = 0; i < 30; i++) { char nm[24]; snprintf(nm, sizeof nm, "F%02d.DAT", i); int q = fs_create_in(desk + 1, nm); if (q >= 0) fs_store(q, "d", 1); }
+    desk_scan(); assert(desk_n <= desk_cap() && desk_n > 0);
+    for (int i = 0; i < FS_MAX; i++) if (fsdir[i].used && fs_par(i) == desk + 1) fs_delete_tree(i);
+    desk_scan(); assert(desk_n == 0);
+    /* settings: hiding desktop icons hides these too */
+    fs_store(fs_create_in(desk + 1, "HIDE.TXT"), "h", 1); show_icons = 0; ticks += 300; click(icon_x(N_ICONS) + 20, icon_y(N_ICONS) + 10); assert(icon_sel < 0); show_icons = 1;
+    fs_delete_tree(tu); if (fs_find_in(us + 1, "TESS") < 0 && !fs_has_children(us)) fs_delete(us);
+    memcpy(sys_user, old_user, sizeof sys_user); clip.kind = 0; ctx_on = 0; desk_focus = 0; icon_sel = -1; start_open = 0; desk_scan();
+    for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
     }
     printf("ALL HOST TESTS PASSED\n");
     return 0;

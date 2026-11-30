@@ -1347,7 +1347,7 @@ static struct win wins[N_APPS] = {
     [A_TERM]    = { 0, 0, 90, 24, 468, 340, "Terminal" },
     [A_NOTE]    = { 0, 0, 150, 50, 420, 300, "Notepad" },
     [A_PAINT]   = { 0, 0, 60, 20, 464, 372, "Paint" },
-    [A_FILES]   = { 0, 0, 50, 30, 540, 360, "File Manager" },
+    [A_FILES]   = { 0, 0, 40, 30, 560, 360, "File Manager" },
     [A_CLOCK]   = { 0, 0, 330, 40, 260, 310, "Clock" },
     [A_ABOUT]   = { 0, 0, 200, 60, 340, 288, "About LeactedOS" },
     [A_INSTALL] = { 0, 0, 140, 70, 380, 250, "LeactedOS Installer" },
@@ -1980,6 +1980,7 @@ static const char *dest_resolve(const char *dst, const char *srcname, int *paren
     *parent = par;
     return 0;
 }
+static void cmd_shortcut(char **av, int ac);
 static void cmd_cp(const char *src, const char *dst) {
     struct fref f;
     if (!tp_find_file(src, &f, 0)) return;
@@ -2441,6 +2442,7 @@ static void cmd_help(void) {
     tputs(" grep [-i -n -c] TEXT [P]     search\n");
     tputs(" cp SRC NAME   copy into LeactedFS (from any drive)\n");
     tputs(" mv OLD NEW    move/rename  touch NAME   new file\n");
+    tputs(" shortcut X [NAME]  desktop shortcut to a file, folder or app:NAME\n");
     tputs(" mkdir NAME    new folder   setup        run Setup\n");
     tputs(" crash         show the blue screen (restarts)\n");
     tputs(" lock  passwd [NEW]   login screen / set or clear password\n");
@@ -2507,6 +2509,7 @@ static void run_cmd(char *line) {
         if (ac < 3) { tputs("Usage: mv OLD NEW   (LeactedFS files)\n"); return; }
         cmd_mv(av[1], av[2]);
     }
+    else if (!kstrcmp(c, "shortcut") || !kstrcmp(c, "link")) cmd_shortcut(av, ac);
     else if (!kstrcmp(c, "touch")) { if (ac < 2) tputs("Usage: touch NAME\n"); else cmd_touch(av[1]); }
     else if (!kstrcmp(c, "history")) cmd_history();
     else if (!kstrcmp(c, "edit") || !kstrcmp(c, "notepad")) {
@@ -3154,6 +3157,9 @@ static void sound_key(int k) {
 /* File manager: drives, folders, files                                */
 /* ------------------------------------------------------------------ */
 #define FM_ROWS 22
+static u8 fm_tmp[FS_SLOT];
+static void fm_show_sel(void);
+static void fm_show_sel(void);
 static int fm_drive = -1, fm_depth, fm_n, fm_sel = -1, fm_scroll;
 static u32 fm_stack[16];
 static char fm_path[100];
@@ -3235,12 +3241,11 @@ static void fm_import(void) {
     if (fm_sel < 0 || fm_sel >= fm_n || fm_ents[fm_sel].isdir) { kstrcpy(fm_msg, "Select a file to import.", sizeof fm_msg); return; }
     if (fm_is_leacted()) { kstrcpy(fm_msg, "That file is already in LeactedFS.", sizeof fm_msg); return; }
     struct dent *e = &fm_ents[fm_sel];
-    static u8 tmp[FS_SLOT];
     struct fref f = { 2, fm_drive, e->cluster, e->size, "" };
-    u32 n = fref_load(&f, tmp, fs_slot_limit);
+    u32 n = fref_load(&f, fm_tmp, fs_slot_limit);
     int i = fs_create_in(0, e->name);
     if (i < 0) { ksnprintf(fm_msg, sizeof fm_msg, "LeactedFS is full (%d files).", fs_max_files); return; }
-    int r = fs_store(i, tmp, n);
+    int r = fs_store(i, fm_tmp, n);
     char b[64]; ksnprintf(b, sizeof b, "%s%s %s", r < 0 ? "Disk error: " : "Imported ", fsdir[i].name, e->size > fs_slot_limit ? (fs_slot_limit > 4096 ? "(cut to 128 KB)" : "(cut to 4 KB)") : "");
     kstrcpy(fm_msg, b, sizeof fm_msg);
 }
@@ -3280,6 +3285,219 @@ static void fm_newdir(void) {
     if (fs_on_disk && !fs_flush_dir()) kstrcpy(fm_msg, "Disk error.", sizeof fm_msg); else ksnprintf(fm_msg, sizeof fm_msg, "Created %s (rename with: mv).", nm);
     fm_refresh();
 }
+/* ------------------------------------------------------------------ */
+/* Clipboard (copy / cut / paste), shortcuts and the Desktop folder    */
+/* ------------------------------------------------------------------ */
+/* USERS\<user>\<sub>, or a top-level folder when there is no user; -1 when it does not exist (and create is 0) */
+static int user_sub(const char *sub, int create) {
+    if (sys_user[0]) {
+        int u = fs_find_dir(0, "USERS"); if (u >= 0) u = fs_find_dir(u + 1, sys_user);
+        if (u >= 0) { int d = fs_find_dir(u + 1, sub); if (d < 0 && create) d = fs_mkdir(u + 1, sub); if (d >= 0) return d; }
+    }
+    int d = fs_find_dir(0, sub);
+    if (d < 0 && create) d = fs_mkdir(0, sub);
+    return d >= 0 ? d : -1;
+}
+/* a free name in a folder: NAME, then "NAME (2)", "NAME (3)" ... (extension kept); 0 ok, -1 none free */
+static int fs_unique(int parent, const char *name, char *out) {
+    char n[FS_NAME]; fs_norm(n, name);
+    if (fs_find_in(parent, n) < 0) { kstrcpy(out, n, FS_NAME); return 0; }
+    int dot = -1; for (int i = 1; n[i]; i++) if (n[i] == '.') dot = i;
+    char base[FS_NAME], ext[FS_NAME];
+    if (dot > 0) { memcpy(base, n, (size_t)dot); base[dot] = 0; kstrcpy(ext, n + dot, sizeof ext); } else { kstrcpy(base, n, sizeof base); ext[0] = 0; }
+    for (int k = 2; k < 100; k++) {
+        char suf[8]; ksnprintf(suf, sizeof suf, " (%d)", k);
+        int room = FS_NAME - 1 - slen(suf) - slen(ext); if (room < 1) room = 1;
+        char b2[FS_NAME]; kstrcpy(b2, base, room + 1);
+        ksnprintf(out, FS_NAME, "%s%s%s", b2, suf, ext);
+        if (fs_find_in(parent, out) < 0) return 0;
+    }
+    return -1;
+}
+static int fs_tree_count(int s) { int n = 1; if (fs_isdir(s)) for (int k = 0; k < FS_MAX; k++) if (fsdir[k].used && fs_par(k) == s + 1) n += fs_tree_count(k); return n; }
+static int fs_tree_has_sys(int s) {
+    if (fsdir[s].used & (FSU_SYS | FSU_PHYS)) return 1;
+    if (fs_isdir(s)) for (int k = 0; k < FS_MAX; k++) if (fsdir[k].used && fs_par(k) == s + 1 && fs_tree_has_sys(k)) return 1;
+    return 0;
+}
+static int fs_inside(int parent, int s) { for (int p = parent; p; p = fs_par(p - 1)) if (p - 1 == s) return 1; return 0; }
+static int fs_copy_tree(int src, int parent, const char *name) {
+    if (fs_isdir(src)) {
+        int d = fs_mkdir(parent, name); if (d < 0) return -1;
+        for (int k = 0; k < FS_MAX; k++) if (fsdir[k].used && fs_par(k) == src + 1) if (fs_copy_tree(k, d + 1, fsdir[k].name) < 0) return -1;
+        return d;
+    }
+    int d = fs_create_in(parent, name); if (d < 0) return -1;
+    memcpy(fsdata[d], fsdata[src], fsdir[src].size); fsdir[d].size = fsdir[src].size;
+    return fs_flush_file(d) ? d : -1;
+}
+static struct { int kind, cut, slot; struct fref f; } clip;        /* kind: 0 empty, 1 LeactedFS item, 2 file on a FAT drive */
+static char clip_msg[72];
+/* paste the clipboard into a LeactedFS folder (slot+1, 0 = top level); returns a message and the new slot (or -1) */
+static const char *clip_paste(int parent, int *out) {
+    *out = -1;
+    char nm[FS_NAME];
+    if (clip.kind == 0) return "Nothing to paste. Copy or cut something first.";
+    if (clip.kind == 2) {
+        u32 n = fref_load(&clip.f, fm_tmp, fs_slot_limit);
+        if (fs_unique(parent, clip.f.name, nm) < 0) return "Too many copies of that name.";
+        int i = fs_create_in(parent, nm);
+        if (i < 0) { ksnprintf(clip_msg, sizeof clip_msg, "LeactedFS is full (%d files).", fs_max_files); return clip_msg; }
+        int r = fs_store(i, fm_tmp, n); *out = i;
+        ksnprintf(clip_msg, sizeof clip_msg, "%s %s%s", r < 0 ? "Disk error:" : "Pasted", fsdir[i].name, clip.f.size > fs_slot_limit ? " (cut to 128 KB)" : "");
+        return clip_msg;
+    }
+    int s = clip.slot;
+    if (s < 0 || s >= FS_MAX || !fsdir[s].used) { clip.kind = 0; return "The copied item no longer exists."; }
+    if (fs_tree_has_sys(s)) return "System files cannot be copied or moved.";
+    if (fs_isdir(s) && fs_inside(parent, s)) return "A folder cannot go inside itself.";
+    if (clip.cut) {
+        if (fs_par(s) == parent) { clip.kind = 0; return "It is already in this folder."; }
+        if (fs_unique(parent, fsdir[s].name, nm) < 0) return "Too many copies of that name.";
+        int r = fs_move(s, parent, nm);
+        if (r == -2) return "A folder cannot go inside itself.";
+        if (r < 0) return "Disk error.";
+        clip.kind = 0; *out = s;
+        ksnprintf(clip_msg, sizeof clip_msg, "Moved %s", fsdir[s].name); return clip_msg;
+    }
+    int need = fs_tree_count(s), room = 0;
+    for (int i = 0; i < fs_max_files; i++) if (!fsdir[i].used) room++;
+    if (need > room) { ksnprintf(clip_msg, sizeof clip_msg, "Not enough room: %d slots needed, %d free.", need, room); return clip_msg; }
+    if (fs_unique(parent, fsdir[s].name, nm) < 0) return "Too many copies of that name.";
+    int d = fs_copy_tree(s, parent, nm);
+    if (d < 0) return "Copy failed (disk error).";
+    if (fs_on_disk && !fs_flush_dir()) return "Disk error.";
+    *out = d;
+    ksnprintf(clip_msg, sizeof clip_msg, "Pasted %s", fsdir[d].name); return clip_msg;
+}
+/* --- shortcuts: a .LNK file holding "LNK1\napp:NAME\n" or "LNK1\npath:A\B\C\n" --- */
+static int fs_path_of(int s, char *out, int max) {
+    int idx[16], n = 0, p = s + 1;
+    for (; p && n < 16; p = fs_par(p - 1)) idx[n++] = p - 1;
+    if (p) return 0;
+    int o = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        int l = slen(fsdir[idx[i]].name);
+        if (o + l + 2 > max) return 0;
+        memcpy(out + o, fsdir[idx[i]].name, (size_t)l); o += l; if (i) out[o++] = '\\';
+    }
+    out[o] = 0; return 1;
+}
+static int fs_resolve_path(const char *path) {
+    int par = 0, found = -1; char comp[FS_NAME + 8];
+    while (*path) {
+        int n = 0;
+        while (*path && *path != '\\' && *path != '/') { if (n < FS_NAME + 6) comp[n++] = *path; path++; }
+        comp[n] = 0; while (*path == '\\' || *path == '/') path++;
+        if (!n) continue;
+        int k = fs_find_in(par, comp);
+        if (k < 0) return -1;
+        found = k; par = k + 1;
+        if (*path && !fs_isdir(k)) return -1;
+    }
+    return found;
+}
+static int k_ieq(const char *a, const char *b) { while (*a && klower(*a) == klower(*b)) { a++; b++; } return !*a && !*b; }
+static const char *icon_label[12];
+static int app_by_name(const char *s) {
+    for (int a = 0; a < N_APPS && a < 15; a++) if (k_ieq(s, app_names[a])) return a;
+    for (int i = 0; i < 11; i++) if (k_ieq(s, icon_label[i])) return i;
+    return -1;
+}
+static int lnk_read(int s, char *t, int max) {
+    if (fs_isdir(s) || fsdir[s].size < 6 || memcmp(fsdata[s], "LNK1\n", 5)) return 0;
+    int o = 0;
+    for (u32 i = 5; i < fsdir[s].size && fsdata[s][i] != '\n' && o < max - 1; i++) t[o++] = (char)fsdata[s][i];
+    t[o] = 0; return o > 0;
+}
+/* what a shortcut points to: 1 = an app (ref = app id), 2 = a file or folder (ref = slot), 0 = broken */
+static int lnk_info(int s, int *ref) {
+    char t[160];
+    if (!lnk_read(s, t, sizeof t)) return 0;
+    if (!memcmp(t, "app:", 4)) { int a = app_by_name(t + 4); if (a >= 0) { *ref = a; return 1; } return 0; }
+    if (!memcmp(t, "path:", 5)) { int k = fs_resolve_path(t + 5); if (k >= 0) { *ref = k; return 2; } }
+    return 0;
+}
+static int is_lnk(int s) { return !fs_isdir(s) && ext_is(fsdir[s].name, "lnk"); }
+/* make a shortcut on the Desktop; 0 ok */
+static int lnk_create(const char *label, const char *kind, const char *target, char *msg, int mmax) {
+    int d = user_sub("Desktop", 1);
+    if (d < 0) { ksnprintf(msg, mmax, "Could not find or make the Desktop folder."); return -1; }
+    char base[24], want[FS_NAME], nm[FS_NAME], body[200];
+    kstrcpy(base, label, 20); ksnprintf(want, sizeof want, "%s.LNK", base);
+    if (fs_unique(d + 1, want, nm) < 0) { ksnprintf(msg, mmax, "Too many shortcuts with that name."); return -1; }
+    int n = ksnprintf(body, sizeof body, "LNK1\n%s:%s\n", kind, target);
+    int i = fs_create_in(d + 1, nm);
+    if (i < 0) { ksnprintf(msg, mmax, "LeactedFS is full (%d files).", fs_max_files); return -1; }
+    int r = fs_store(i, body, (u32)n);
+    if (r < 0) { ksnprintf(msg, mmax, "Disk error."); return -1; }
+    ksnprintf(msg, mmax, "Shortcut %s is on the Desktop.", fsdir[i].name);
+    return 0;
+}
+static int lnk_create_item(int s, char *msg, int mmax) {
+    char p[150];
+    if (!fs_path_of(s, p, sizeof p)) { ksnprintf(msg, mmax, "That path is too long for a shortcut."); return -1; }
+    return lnk_create(fsdir[s].name, "path", p, msg, mmax);
+}
+/* open the File Manager inside a LeactedFS folder */
+static void fm_goto(int dir) {
+    open_app(A_FILES); raise_app(A_FILES);
+    int d = fs_on_disk ? fs_drive : FM_RAM;
+    int chain[16], n = 0;
+    for (int p = dir + 1; p && n < 15; p = fs_par(p - 1)) chain[n++] = p - 1;
+    fm_pick_drive(d);
+    for (int i = n - 1; i >= 0; i--) {
+        struct dent e; memset(&e, 0, sizeof e);
+        kstrcpy(e.name, fsdir[chain[i]].name, sizeof e.name); e.isdir = 1; e.cluster = (u32)chain[i] + 1;
+        fm_enter(&e);
+    }
+}
+static void cmd_shortcut(char **av, int ac) {
+    if (ac < 2) { tputs("Usage: shortcut FILE_OR_FOLDER [NAME]   or   shortcut app:NAME [NAME]\nMakes an icon on the Desktop (the USERS\\you\\Desktop folder).\n"); return; }
+    char m[80];
+    if (!memcmp(av[1], "app:", 4)) {
+        int a = app_by_name(av[1] + 4);
+        if (a < 0) { tprintf("No app called %s.\n", av[1] + 4); return; }
+        lnk_create(ac > 2 ? av[2] : app_names[a], "app", app_names[a], m, sizeof m); tprintf("%s\n", m); return;
+    }
+    char last[FS_NAME]; int par; const char *err = fs_walk(av[1], &par, last);
+    if (err) { tprintf("%s\n", err); return; }
+    int s = last[0] ? fs_find_in(par, last) : par - 1;
+    if (s < 0) { tprintf("Not found: %s\n", av[1]); return; }
+    if (ac > 2) {
+        char p[150];
+        if (!fs_path_of(s, p, sizeof p)) { tputs("That path is too long for a shortcut.\n"); return; }
+        lnk_create(av[2], "path", p, m, sizeof m);
+    } else lnk_create_item(s, m, sizeof m);
+    tprintf("%s\n", m);
+}
+static void fm_clip(int cut) {
+    if (fm_sel < 0 || fm_sel >= fm_n) { kstrcpy(fm_msg, "Select a file first.", sizeof fm_msg); return; }
+    struct dent *e = &fm_ents[fm_sel];
+    if (fm_is_leacted()) {
+        int s = fm_slot(e);
+        if (fs_tree_has_sys(s)) { kstrcpy(fm_msg, "System files cannot be copied or moved.", sizeof fm_msg); return; }
+        clip.kind = 1; clip.cut = cut; clip.slot = s;
+    } else {
+        if (cut) { kstrcpy(fm_msg, "FAT drives are read-only: use Copy.", sizeof fm_msg); return; }
+        if (e->isdir) { kstrcpy(fm_msg, "Folders on FAT drives cannot be copied yet.", sizeof fm_msg); return; }
+        clip.kind = 2; clip.cut = 0; clip.f.kind = 2; clip.f.drive = fm_drive; clip.f.cluster = e->cluster; clip.f.size = e->size;
+        kstrcpy(clip.f.name, e->name, sizeof clip.f.name);
+    }
+    ksnprintf(fm_msg, sizeof fm_msg, "%s %s - now Paste it in a folder.", cut ? "Cut" : "Copied", e->name);
+}
+static void fm_paste(void) {
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Open a LeactedFS folder (R: or its drive) to paste.", sizeof fm_msg); return; }
+    int ns; const char *m = clip_paste((int)fm_stack[fm_depth], &ns);
+    kstrcpy(fm_msg, m, sizeof fm_msg);
+    fm_refresh();
+    if (ns >= 0) for (int k = 0; k < fm_n; k++) if (fm_slot(&fm_ents[k]) == ns) { fm_sel = k; fm_show_sel(); break; }
+}
+static void fm_shortcut(void) {
+    if (fm_sel < 0 || fm_sel >= fm_n) { kstrcpy(fm_msg, "Select a file first.", sizeof fm_msg); return; }
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Shortcuts can only point to LeactedFS items.", sizeof fm_msg); return; }
+    lnk_create_item(fm_slot(&fm_ents[fm_sel]), fm_msg, sizeof fm_msg);
+}
 static int fm_rows_list(int *out) {
     int n = 0;
     for (int d = 0; d < N_DRIVES; d++) if (drv[d].present) out[n++] = d;
@@ -3291,6 +3509,9 @@ static void fm_show_sel(void) {
     if (fm_sel >= fm_scroll + FM_ROWS) fm_scroll = fm_sel - FM_ROWS + 1;
     if (fm_scroll < 0) fm_scroll = 0;
 }
+#define FM_NB 10
+static const char *fm_bl[FM_NB] = { "Open", "Import", "Delete", "New", "Folder", "Refresh", "Copy", "Cut", "Paste", "Shortcut" };
+static const int fm_bw[FM_NB] = { 44, 56, 52, 36, 52, 60, 40, 34, 46, 70 };
 static void files_draw(int x, int y, int w, int h) {
     button(x + 6, y + 4, 44, 22, "Up", 0);
     rect(x + 56, y + 4, w - 62, 22, C_LIGHT); frame(x + 56, y + 4, w - 62, 22, C_DARK);
@@ -3345,12 +3566,7 @@ static void files_draw(int x, int y, int w, int h) {
     }
     if (fm_msg[0]) draw_str(x + 8, y + h - 31, fm_msg, RGB(150, 40, 0));
     else drawf(x + 8, y + h - 31, C_DARK, "%d item(s)  -  %s", fm_n, fm_drive == FM_RAM ? "RAM (not saved)" : fm_drive >= 0 ? "double-click to open" : "pick a drive");
-    button(x + 6, y + h - 22, 56, 20, "Open", 0);
-    button(x + 68, y + h - 22, 60, 20, "Import", 0);
-    button(x + 134, y + h - 22, 56, 20, "Delete", 0);
-    button(x + 196, y + h - 22, 44, 20, "New", 0);
-    button(x + 246, y + h - 22, 56, 20, "Folder", 0);
-    button(x + 308, y + h - 22, 62, 20, "Refresh", 0);
+    for (int i = 0, bx = 6; i < FM_NB; bx += fm_bw[i] + 4, i++) button(x + bx, y + h - 22, fm_bw[i], 20, fm_bl[i], 0);
 }
 static void files_click(int rx, int ry) {
     int w = CW(A_FILES), h = CH(A_FILES);
@@ -3373,12 +3589,21 @@ static void files_click(int rx, int ry) {
             return;
         }
     }
-    if (inrect(rx, ry, 6, h - 22, 56, 20)) fm_open_sel();
-    else if (inrect(rx, ry, 68, h - 22, 60, 20)) fm_import();
-    else if (inrect(rx, ry, 134, h - 22, 56, 20)) fm_delete();
-    else if (inrect(rx, ry, 196, h - 22, 44, 20)) fm_new();
-    else if (inrect(rx, ry, 246, h - 22, 56, 20)) fm_newdir();
-    else if (inrect(rx, ry, 308, h - 22, 62, 20)) { fm_msg[0] = 0; fm_refresh(); }
+    for (int i = 0, bx = 6; i < FM_NB; bx += fm_bw[i] + 4, i++) if (inrect(rx, ry, bx, h - 22, fm_bw[i], 20)) {
+        switch (i) {
+        case 0: fm_open_sel(); break;
+        case 1: fm_import(); break;
+        case 2: fm_delete(); break;
+        case 3: fm_new(); break;
+        case 4: fm_newdir(); break;
+        case 5: fm_msg[0] = 0; fm_refresh(); break;
+        case 6: fm_clip(0); break;
+        case 7: fm_clip(1); break;
+        case 8: fm_paste(); break;
+        default: fm_shortcut(); break;
+        }
+        return;
+    }
 }
 static void files_key(int k) {
     if (k == K_UP) { if (fm_sel > 0) fm_sel--; else if (fm_sel < 0 && fm_n) fm_sel = 0; fm_show_sel(); }
@@ -3390,6 +3615,9 @@ static void files_key(int k) {
     else if (k == '\n') fm_open_sel();
     else if (k == '\b') fm_up();
     else if (k == K_DEL) fm_delete();
+    else if (k == 3) fm_clip(0);            /* ctrl+C */
+    else if (k == 24) fm_clip(1);           /* ctrl+X */
+    else if (k == 22) fm_paste();           /* ctrl+V */
 }
 
 /* ------------------------------------------------------------------ */
@@ -5557,20 +5785,201 @@ static void draw_icon(int i, int x, int y) {
     case 10:  /* browser: globe */
         fill_circle(x + 16, y + 16, 15, RGB(40, 110, 220)); fill_circle(x + 11, y + 12, 5, RGB(70, 170, 80)); fill_circle(x + 21, y + 21, 6, RGB(70, 170, 80));
         fill_circle(x + 22, y + 9, 3, RGB(70, 170, 80)); rect(x + 3, y + 15, 26, 1, RGB(200, 225, 255)); rect(x + 15, y + 2, 1, 28, RGB(200, 225, 255)); break;
+    case 12:  /* sound: speaker with waves */
+        rect(x + 3, y + 11, 8, 10, RGB(90, 96, 110)); rect(x + 9, y + 7, 4, 18, RGB(90, 96, 110)); rect(x + 13, y + 4, 3, 24, RGB(120, 128, 146));
+        for (int k = 1; k <= 3; k++) { int r = 4 + k * 4; for (int a = -35; a <= 35; a += 5) { int px = x + 16 + r * (100 - a * a / 14) / 100, py = y + 16 + r * a / 40; pset(px, py, RGB(60, 150, 235)); pset(px + 1, py, RGB(60, 150, 235)); } }
+        break;
     case 11: fill_circle(x + 16, y + 16, 15, RGB(210, 60, 30)); fill_circle(x + 16, y + 16, 8, RGB(255, 255, 255)); fill_circle(x + 16, y + 16, 6, RGB(210, 60, 30)); rect(x + 14, y + 3, 4, 14, C_LIGHT); break;
     }
+}
+/* ---- the Desktop folder: its files, folders and shortcuts are shown as desktop icons ---- */
+static int desk_n, desk_slot[16], desk_focus, desk_arm = -1;
+static char desk_msg[72]; static u32 desk_msg_t;
+static void desk_flash(const char *m) { kstrcpy(desk_msg, m, sizeof desk_msg); desk_msg_t = ticks + 400; }
+static int desk_cap(void) { int cols = (W - area_x0 - 14) / 84 - 3; if (cols < 0) cols = 0; return cols * 4 > 16 ? 16 : cols * 4; }
+static int desk_less(int a, int b) {
+    if (fs_isdir(a) != fs_isdir(b)) return fs_isdir(a);
+    return kstrcmp(fsdir[a].name, fsdir[b].name) < 0;
+}
+static void desk_scan(void) {
+    int all[FS_MAX], n = 0, f = user_sub("Desktop", 0);
+    desk_n = 0;
+    if (f < 0) return;
+    for (int i = 0; i < FS_MAX; i++) if (fsdir[i].used && fs_par(i) == f + 1) {
+        int j = n++;
+        while (j > 0 && desk_less(i, all[j - 1])) { all[j] = all[j - 1]; j--; }
+        all[j] = i;
+    }
+    int cap = desk_cap();
+    for (int i = 0; i < n && i < cap; i++) desk_slot[desk_n++] = all[i];
+}
+static void draw_page_icon(int x, int y, u32 accent) {
+    rect(x + 5, y, 22, 31, C_LIGHT); frame(x + 5, y, 22, 31, C_DARK);
+    rect(x + 20, y + 1, 6, 6, RGB(205, 208, 216)); line(x + 20, y + 1, x + 20, y + 7, C_DARK); line(x + 20, y + 7, x + 26, y + 7, C_DARK);
+    for (int k = 0; k < 4; k++) rect(x + 9, y + 12 + k * 4, 14, 2, k == 0 ? accent : RGB(190, 194, 204));
+}
+static void draw_item_icon(int s, int x, int y) {          /* the icon of a plain file or folder */
+    if (fs_isdir(s)) { draw_icon(3, x, y); return; }
+    int r = ow_recommend(fsdir[s].name);
+    if (r == 0) draw_icon(1, x, y);
+    else if (r == 4) draw_icon(12, x, y);
+    else if (r == 1) { rect(x + 2, y + 4, 28, 24, C_LIGHT); frame(x + 2, y + 4, 28, 24, C_DARK); rect(x + 4, y + 6, 24, 20, RGB(120, 190, 240)); fill_circle(x + 22, y + 11, 3, RGB(250, 220, 80)); rect(x + 4, y + 20, 24, 6, RGB(70, 160, 80)); }
+    else if (r == 3) draw_icon(6, x, y);
+    else draw_page_icon(x, y, RGB(100, 140, 230));
+}
+static void draw_desk_icon(int s, int x, int y) {
+    if (!is_lnk(s)) { draw_item_icon(s, x, y); return; }
+    int ref, k = lnk_info(s, &ref);
+    if (k == 1) { if (ref <= 10) draw_icon(ref, x, y); else if (ref == A_SOUND) draw_icon(12, x, y); else draw_icon(7, x, y); }
+    else if (k == 2) draw_item_icon(ref, x, y);
+    else { draw_page_icon(x, y, RGB(210, 50, 40)); line(x + 8, y + 12, x + 24, y + 28, RGB(210, 50, 40)); line(x + 24, y + 12, x + 8, y + 28, RGB(210, 50, 40)); }
+    rect(x, y + 20, 12, 12, C_LIGHT); frame(x, y + 20, 12, 12, C_DARK);       /* the little arrow of a shortcut */
+    line(x + 3, y + 28, x + 8, y + 23, RGB(30, 90, 220)); line(x + 4, y + 28, x + 9, y + 23, RGB(30, 90, 220));
+    rect(x + 4, y + 23, 6, 2, RGB(30, 90, 220)); rect(x + 8, y + 23, 2, 5, RGB(30, 90, 220));
+}
+static void desk_label(int s, char *out, int max) {
+    char n[FS_NAME]; kstrcpy(n, fsdir[s].name, sizeof n);
+    int l = slen(n);
+    if (is_lnk(s) && l > 4) n[l - 4] = 0;
+    if (slen(n) > 10) { n[9] = '~'; n[10] = 0; }
+    kstrcpy(out, n, max);
+}
+static void desk_open_item(int s) {
+    if (fs_isdir(s)) { fm_goto(s); return; }
+    struct fref f; f.kind = 1; f.drive = fs_on_disk ? fs_drive : FM_RAM; f.cluster = (u32)s; f.size = fsdir[s].size;
+    kstrcpy(f.name, fsdir[s].name, sizeof f.name);
+    int r = ow_recommend(f.name);
+    if (r == 0) note_open_slot(s);
+    else if (r == 1) img_open(&f);
+    else if (r == 4) sound_play_fref(&f);
+    else openwith_show(&f);
+}
+static void desk_open(int s) {
+    if (!is_lnk(s)) { desk_open_item(s); return; }
+    int ref, k = lnk_info(s, &ref);
+    if (k == 1) { open_app(ref); raise_app(ref); }
+    else if (k == 2) desk_open_item(ref);
+    else desk_flash("This shortcut points to something that no longer exists.");
+}
+static void desk_delete(int s) {
+    if (fs_issys(s)) { desk_flash("System files cannot be deleted from the desktop."); return; }
+    if (fs_isdir(s) && fs_has_children(s) && desk_arm != s) { desk_arm = s; desk_flash("That folder has files in it. Delete it again to remove everything."); return; }
+    desk_arm = -1;
+    int r = fs_isdir(s) ? fs_delete_tree(s) : fs_delete(s);
+    desk_flash(r < 0 ? "Disk error while deleting." : "Deleted."); icon_sel = -1;
+}
+static void desk_paste(void) {
+    int d = user_sub("Desktop", 1), ns;
+    if (d < 0) { desk_flash("Could not find or make the Desktop folder."); return; }
+    desk_flash(clip_paste(d + 1, &ns));
+}
+static void desk_new(int dir) {
+    int d = user_sub("Desktop", 1);
+    if (d < 0) { desk_flash("Could not find or make the Desktop folder."); return; }
+    char nm[FS_NAME];
+    if (fs_unique(d + 1, dir ? "New folder" : "NEW.TXT", nm) < 0) { desk_flash("Too many items with that name."); return; }
+    int i = dir ? fs_mkdir(d + 1, nm) : fs_create_in(d + 1, nm);
+    if (i < 0) { desk_flash("LeactedFS is full."); return; }
+    if (dir) { if (fs_on_disk) fs_flush_dir(); } else fs_store(i, "", 0);
+    desk_flash(dir ? "Folder created. Rename it with: mv" : "Text file created.");
+}
+static void desk_key(int k) {
+    desk_scan();
+    int s = (icon_sel >= N_ICONS && icon_sel - N_ICONS < desk_n) ? desk_slot[icon_sel - N_ICONS] : -1;
+    if (k == 22) { desk_paste(); return; }                                    /* ctrl+V */
+    if (s < 0) return;
+    if (k == 3 || k == 24) {                                                  /* ctrl+C / ctrl+X */
+        if (fs_tree_has_sys(s)) { desk_flash("System files cannot be copied or moved."); return; }
+        clip.kind = 1; clip.cut = k == 24; clip.slot = s; desk_flash(k == 24 ? "Cut. Paste it in a folder." : "Copied. Paste it in a folder.");
+    } else if (k == K_DEL) desk_delete(s);
+    else if (k == '\n') desk_open(s);
+}
+
+/* ---- right-click menu ---- */
+enum { CA_OPEN, CA_COPY, CA_CUT, CA_DELETE, CA_PASTE, CA_NEWDIR, CA_NEWTXT, CA_FOLDER, CA_TODESK };
+static const char *ca_label[] = { "Open", "Copy", "Cut", "Delete", "Paste", "New folder", "New text file", "Open Desktop folder", "Add to desktop" };
+#define CTX_W 170
+#define CTX_ITEM 18
+static int ctx_on, ctx_x, ctx_y, ctx_n, ctx_act[6], ctx_arg;
+static void ctx_show(int x, int y, const int *acts, int n, int arg) {
+    ctx_n = n; ctx_arg = arg;
+    for (int i = 0; i < n; i++) ctx_act[i] = acts[i];
+    ctx_x = x + CTX_W > W ? W - CTX_W : x; ctx_y = y + n * CTX_ITEM + 4 > H ? H - n * CTX_ITEM - 4 : y; ctx_on = 1;
+}
+static int ctx_enabled(int a) { return a != CA_PASTE || clip.kind != 0; }
+static int ctx_hit(int x, int y) {
+    if (!ctx_on || !inrect(x, y, ctx_x, ctx_y, CTX_W, ctx_n * CTX_ITEM + 4)) return -1;
+    int i = (y - ctx_y - 2) / CTX_ITEM;
+    return i >= 0 && i < ctx_n ? i : -1;
+}
+static void ctx_run(int i) {
+    int a = ctx_act[i];
+    if (!ctx_enabled(a)) return;
+    desk_scan();
+    switch (a) {
+    case CA_OPEN: desk_open(ctx_arg); break;
+    case CA_COPY: case CA_CUT:
+        if (fs_tree_has_sys(ctx_arg)) { desk_flash("System files cannot be copied or moved."); break; }
+        clip.kind = 1; clip.cut = a == CA_CUT; clip.slot = ctx_arg; desk_flash(a == CA_CUT ? "Cut. Paste it in a folder." : "Copied. Paste it in a folder."); break;
+    case CA_DELETE: desk_delete(ctx_arg); break;
+    case CA_PASTE: desk_paste(); break;
+    case CA_NEWDIR: desk_new(1); break;
+    case CA_NEWTXT: desk_new(0); break;
+    case CA_FOLDER: { int d = user_sub("Desktop", 1); if (d >= 0) fm_goto(d); break; }
+    case CA_TODESK: {
+        char m[72]; int app = ctx_arg;
+        lnk_create(app_names[app], "app", app_names[app], m, sizeof m); desk_flash(m); start_open = 0; break;
+    }
+    }
+}
+static void ctx_draw(void) {
+    if (!ctx_on) return;
+    rect(ctx_x + 2, ctx_y + 2, CTX_W, ctx_n * CTX_ITEM + 4, RGB(60, 60, 60));
+    rect(ctx_x, ctx_y, CTX_W, ctx_n * CTX_ITEM + 4, th->menu_bg); frame(ctx_x, ctx_y, CTX_W, ctx_n * CTX_ITEM + 4, th->menu_edge);
+    for (int i = 0; i < ctx_n; i++) {
+        int iy = ctx_y + 2 + i * CTX_ITEM, ok = ctx_enabled(ctx_act[i]);
+        int hot = ok && inrect(mx, my, ctx_x, iy, CTX_W, CTX_ITEM);
+        if (hot) rect(ctx_x + 2, iy, CTX_W - 4, CTX_ITEM, th->menu_hl);
+        draw_str(ctx_x + 12, iy + 5, ca_label[ctx_act[i]], !ok ? RGB(150, 150, 150) : hot ? th->menu_hl_fg : th->menu_fg);
+    }
+}
+static void on_rpress(int x, int y) {
+    ctx_on = 0;
+    if (start_open && inrect(x, y, sm_x, sm_y + SM_HEAD, SM_W, SM_N * SM_ITEM)) {
+        int i = (y - sm_y - SM_HEAD) / SM_ITEM;
+        if (i <= N_PIN) { static const int acts[1] = { CA_TODESK }; ctx_show(x, y, acts, 1, i == N_PIN ? A_SOUND : i); }
+        return;
+    }
+    start_open = 0;
+    for (int i = nz - 1; i >= 0; i--) { struct win *w = &wins[zo[i]]; if (!w->min && inrect(x, y, w->x, w->y, w->w, w->h)) return; }
+    if (th_id == TH_UNITY ? (y < UBAR_H || x < LAUNCH_W) : y >= H - TB_H) return;
+    desk_focus = 1; desk_scan();
+    if (show_icons) for (int i = 0; i < N_ICONS + desk_n; i++) if (inrect(x, y, icon_x(i), icon_y(i), 64, 56)) {
+        if (i < N_ICONS) return;
+        icon_sel = i;
+        static const int acts[4] = { CA_OPEN, CA_COPY, CA_CUT, CA_DELETE };
+        ctx_show(x, y, acts, 4, desk_slot[i - N_ICONS]);
+        return;
+    }
+    static const int acts[4] = { CA_PASTE, CA_NEWDIR, CA_NEWTXT, CA_FOLDER };
+    icon_sel = -1; ctx_show(x, y, acts, 4, 0);
 }
 static void draw_desktop(void) {
     memcpy(back, bgimg, sizeof back);
     if (!show_icons) return;
-    for (int i = 0; i < N_ICONS; i++) {
+    desk_scan();
+    if (icon_sel >= N_ICONS + desk_n) icon_sel = -1;
+    for (int i = 0; i < N_ICONS + desk_n; i++) {
         int ix = icon_x(i), iy = icon_y(i);
-        draw_icon(i, ix + 16, iy);
-        int tw = slen(icon_label[i]) * 8, tx = ix + 32 - tw / 2, ty = iy + 38;
+        char lb[16];
+        if (i < N_ICONS) { draw_icon(i, ix + 16, iy); kstrcpy(lb, icon_label[i], sizeof lb); }
+        else { draw_desk_icon(desk_slot[i - N_ICONS], ix + 16, iy); desk_label(desk_slot[i - N_ICONS], lb, sizeof lb); }
+        int tw = slen(lb) * 8, tx = ix + 32 - tw / 2, ty = iy + 38;
         if (i == icon_sel) rect(tx - 2, ty - 2, tw + 4, 12, th_id == TH_UNITY ? RGB(221, 72, 20) : RGB(49, 106, 197));
-        draw_str(tx + 1, ty + 1, icon_label[i], C_BLACK);
-        draw_str(tx, ty, icon_label[i], C_LIGHT);
+        draw_str(tx + 1, ty + 1, lb, C_BLACK);
+        draw_str(tx, ty, lb, C_LIGHT);
     }
+    if (desk_msg[0] && ticks < desk_msg_t) { int ty = area_y1 - 16, tx = area_x0 + 10; draw_str(tx + 1, ty + 1, desk_msg, C_BLACK); draw_str(tx, ty, desk_msg, C_LIGHT); }
 }
 
 /* ---- window decoration ---- */
@@ -5784,7 +6193,9 @@ static int panel_press(int x, int y, int was_open) {
     return 1;
 }
 static void on_press(int x, int y) {
+    if (ctx_on) { int i = ctx_hit(x, y); ctx_on = 0; if (i >= 0) ctx_run(i); return; }
     int was_open = start_open;
+    desk_focus = 0;
     if (start_open) {
         start_open = 0;
         if (inrect(x, y, sm_x, sm_y + SM_HEAD, SM_W, SM_N * SM_ITEM)) { start_item((y - sm_y - SM_HEAD) / SM_ITEM); return; }
@@ -5805,13 +6216,13 @@ static void on_press(int x, int y) {
         return;
     }
     /* desktop icons */
-    icon_sel = -1;
+    icon_sel = -1; desk_focus = 1; desk_scan();
     if (!show_icons) return;
-    for (int i = 0; i < N_ICONS; i++) {
+    for (int i = 0; i < N_ICONS + desk_n; i++) {
         if (inrect(x, y, icon_x(i), icon_y(i), 64, 56)) {
             int dbl = icon_last == i && ticks - icon_tick < 60;
             icon_sel = i; icon_last = i; icon_tick = ticks;
-            if (dbl) { if (i < N_PIN) open_app(i); else reboot_now(); }
+            if (dbl) { if (i < N_PIN) open_app(i); else if (i < N_ICONS) reboot_now(); else desk_open(desk_slot[i - N_ICONS]); }
             return;
         }
     }
@@ -6177,11 +6588,13 @@ static void os_draw(void) {
     for (int i = 0; i < nz; i++) if (!wins[zo[i]].min) draw_window(zo[i]);
     draw_bar();
     if (start_open) draw_startmenu();
+    ctx_draw();
     draw_cursor();
     xapp_reap();
 }
 
 static int prev_btn;
+static int prev_rbtn;
 static void os_events(void) {
     xapp_reap();
     input_poll();
@@ -6193,12 +6606,16 @@ static void os_events(void) {
         if (setup_active) { setup_key(k); continue; }
         if (lg_active) { login_key(k); continue; }
         int a = top_app();
-        if (a >= 0) app_key(a, k);
+        if (desk_focus || a < 0) desk_key(k);
+        else app_key(a, k);
     }
     if (cmd_mode) { prev_btn = mbtn & 1; return; }
     if (rec_active) { int l = mbtn & 1; if (l && !prev_btn) rec_click(mx, my); prev_btn = l; return; }
     if (lg_active) { int l = mbtn & 1; if (l && !prev_btn && inrect(mx, my, W / 2 + 84, 250, 26, 22)) login_try(); prev_btn = l; return; }
     if (setup_active) { int l = mbtn & 1; if (l && !prev_btn) setup_click(mx, my); prev_btn = l; return; }
+    int right = (mbtn & 2) != 0;
+    if (right && !prev_rbtn) on_rpress(mx, my);
+    prev_rbtn = right;
     int left = mbtn & 1;
     if (left && !prev_btn) on_press(mx, my);
     else if (left) on_move_held(mx, my);
