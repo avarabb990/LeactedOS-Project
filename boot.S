@@ -85,6 +85,6 @@ gdt_desc:
 .section .bss
 .align 16
 stack_bottom:
-.skip 65536
+.skip 262144
 stack_top:
 .section .note.GNU-stack,"",@progbits

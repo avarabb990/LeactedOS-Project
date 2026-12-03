@@ -39,7 +39,7 @@ Every version is a git tag, so you can browse the source of any of them (`git ch
 | v7 | LeactedFS v2 (64 files of 128 KB), many more terminal commands, `leact-get` from a repository disk |
 | v8 | Networking (RTL8139, DHCP, DNS, TCP, HTTP), `ping`/`wget`, and the Browser |
 | v9 | HTTPS through a host gateway, online `leact-get` with this repository's `repo/` folder |
-| v10 | Browser: CSS and JavaScript (`css.h`, `js.h`), external `.css`/`.js` files, DOM, timers |
+| v10 | Browser: CSS and JavaScript (`js.h`), external `.css`/`.js` files, DOM, timers |
 | v11 | Real installer: writes a boot loader and the system to a disk, which then boots on its own (no `-kernel`) |
 | v12 | Leact-Loader 1.2 boot menu: LeactedOS desktop (Normal) or LeactedCmd (full-screen command line) |
 | v13 | Bootable install CD (`releases/leacteos-v13.iso`, built by `tools/mkiso.py`) |
@@ -51,14 +51,15 @@ The `leacteos-v*.bin` files in the top folder were uploaded by hand earlier. `le
 ## License
 MIT, see [LICENSE](LICENSE).
 
-## Browser: CSS and JavaScript
-The Browser lays pages out with a small CSS engine (`css.h`) and runs scripts with a small JavaScript interpreter (`js.h`).
+## Browser: real layout, forms and images (v22)
+The Browser now builds a real page: HTML is parsed into a DOM (`webdom.h`), styled by a CSS engine (`webcss.h`), laid out in pixels (`weblay.h`), painted (`webpaint.h`) and made interactive (`webui.h`, `browser.h`). Scripts run on `js.h` against that same DOM.
 
-**CSS:** tag, `.class`, `#id`, compound, descendant, child and comma selectors; `@media` (screen); `!important`, specificity, inline `style=""`, `<link rel=stylesheet>`. Properties: `color`, `background(-color)`, `font-weight`, `font-size` (22px and up is drawn double size), `text-align`, `display`, `visibility`, `text-transform`, `text-decoration`, `margin`/`padding` (as blank rows and indentation), `list-style`, `white-space`.
-
-**JavaScript:** variables, functions, closures, arrow functions, template strings, spread, `for`/`while`/`switch`/`try`, arrays, objects, `Math`, `JSON.stringify`, string and array methods, `setTimeout`/`setInterval`, `localStorage` (per page), `Date`. DOM: `getElementById`, `querySelector(All)`, `innerHTML`, `textContent`, `style`, `classList`, `createElement`/`appendChild`, `onclick` and `addEventListener('click')`, `document.write`, `location.href`. `console.log` and errors print to the Terminal; `alert` shows in the status line.
-
-**Limits:** numbers are fixed point (about 9 decimal digits, no huge values); no `class`, `async`/`await`, regular expressions, destructuring or generators (a page using them gets a script error and the rest still works); layout is text rows, so `float`, `position`, widths and images are ignored; only click events; scripts stop after 8 million steps.
+**Layout:** the box model (margin, padding, borders, width/height/min/max, `box-sizing`), margin collapsing, inline text with wrapping, `display: block/inline/inline-block/flex/grid/table/none`, **flexbox** (row/column, wrap, grow/shrink/basis, `gap`, `justify-content`, `align-items/self`, `order`, auto margins), simple grid (`px`/`fr`/`repeat`), tables (colspan, valign), `position` relative/absolute/fixed, `z-index`, `overflow`, `@media` width/height.
+**Look:** backgrounds, `linear-gradient`, `border-radius`, border styles, `box-shadow`, `opacity`/rgba colours, fonts sizes/bold/italic/underline, lists with real markers.
+**Controls:** drawn buttons, text boxes, password, textarea, checkboxes, radio buttons, dropdowns, range, progress. Hover/active/focus states, Tab between fields, labels, Enter submits, forms send GET and POST (`http_start_post` in `net.h`).
+**Images:** `<img>` (BMP, GIF, PNG, JPEG incl. progressive) with alt text while loading, scaled to the width/height you give. Large pictures are shrunk when decoded.
+**JavaScript:** as before, plus click/input/change/submit/keydown/focus events that bubble, `value`/`checked` on fields, `style`, `classList`, `createElement`, `innerHTML`, `form.submit()`, timers.
+**Limits:** no `float` (drawn as inline-block), no `calc()`, no web fonts or SVG, one frame per page, numbers in JS are fixed point.
 
 ## Installing LeactedOS on a disk
 The Installer app (desktop icon, or `install` in the Terminal) makes a disk that boots by itself.
@@ -130,3 +131,8 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * **Shortcuts** are `.LNK` files with a little arrow on the icon. They point to a file, a folder or an app. Make them with the **Shortcut** button (File Manager), the terminal (`shortcut FILE [NAME]`, `shortcut app:Notepad`), or by right-clicking an app in the Start menu > *Add to desktop*.
 * **Right-click** on the desktop: Paste, New folder, New text file, Open Desktop folder. On a desktop icon: Open, Copy, Cut, Delete. Click the desktop and use Ctrl+C / Ctrl+X / Ctrl+V / Delete on the selected icon.
 * Up to 16 desktop items fit (12 in the Unity theme); the rest stay in the folder. *Show desktop icons* in Settings hides them all.
+
+## v22: a real Browser
+* Pages are laid out in pixels with CSS boxes, flexbox, grid and tables; buttons, text boxes, checkboxes and dropdowns look and work like real ones; images (BMP/GIF/PNG/JPEG) show up. See *Browser: real layout, forms and images* above.
+* Hover highlights and the link address in the status bar, scrolling in pixels, POST forms.
+* The kernel stack is 256 KB and the kernel uses about 34 MB of RAM when running (use `-m 128` or more).

@@ -541,7 +541,7 @@ static void net_rx(const u8 *f, int n) {
 /* ------------------------------------------------------------------ */
 /* HTTP client: http_start(url), then poll until http_st is H_DONE/H_ERR */
 /* ------------------------------------------------------------------ */
-#define HTTP_MAX 196608
+#define HTTP_MAX 524288
 enum { H_IDLE, H_DHCP, H_DNS, H_CONN, H_TLS, H_HEAD, H_BODY, H_DONE, H_ERR };
 static int http_st;
 static char http_url[320], http_host[100], http_path[220], http_msg[72], http_ctype[40], http_loc[320];
@@ -555,6 +555,8 @@ static u32 http_csize;
 static u8 hhead[4096];
 static int hhl;
 static int http_tcp_up;                /* set by the includer: 0 means no NIC */
+static char http_post_body[1100];      /* form POST: body to send (empty = GET) */
+static int http_post_len;
 
 static void http_fail(const char *m) {
     n_copy(http_msg, m, sizeof http_msg);
@@ -614,7 +616,24 @@ static void http_begin(void) {                              /* (re)start with ht
     n_copy(http_msg, "Starting network...", sizeof http_msg);
     http_st = H_DHCP;
 }
+/* the request: GET, or POST when http_post_len is set */
+static int http_build_req(char *req, int max) {
+    int o = 0;
+    const char *meth = http_post_len ? "POST " : "GET ";
+    const char *parts[] = { meth, http_path, " HTTP/1.1\r\nHost: ", http_host, "\r\nUser-Agent: LeactedOS/7\r\nAccept: */*\r\nConnection: close\r\n" };
+    for (int k = 0; k < 5; k++) for (const char *c = parts[k]; *c && o < max - 1; c++) req[o++] = *c;
+    if (http_post_len) {
+        char t[24]; int l = 0; int v = http_post_len; while (v) { t[l++] = (char)('0' + v % 10); v /= 10; }
+        const char *h1 = "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+        for (const char *c = h1; *c && o < max - 1; c++) req[o++] = *c;
+        while (l && o < max - 1) req[o++] = t[--l];
+    }
+    if (o < max - 4) { req[o++] = '\r'; req[o++] = '\n'; req[o++] = '\r'; req[o++] = '\n'; }
+    for (int i = 0; i < http_post_len && o < max - 1; i++) req[o++] = http_post_body[i];
+    return o;
+}
 static void http_start(const char *url) {
+    http_post_len = 0;
     if (http_sock >= 0) { tcp_free(http_sock); http_sock = -1; }
     http_redirs = 0;
     if (!n_starts(url, "http://") && !n_starts(url, "https://")) {
@@ -623,6 +642,12 @@ static void http_start(const char *url) {
         n_copy(http_url + k, url, (int)sizeof http_url - k);
     } else n_copy(http_url, url, sizeof http_url);
     http_begin();
+}
+static void http_start_post(const char *url, const char *body, int len) {
+    http_start(url);
+    if (len > (int)sizeof http_post_body) len = (int)sizeof http_post_body;
+    for (int i = 0; i < len; i++) http_post_body[i] = body[i];
+    http_post_len = len;
 }
 static void http_cancel(void) {
     if (http_sock >= 0) { tcp_free(http_sock); http_sock = -1; }
@@ -737,6 +762,7 @@ static void http_parse_head(void) {
     if (http_code == 204 || http_code == 304 || (http_code >= 100 && http_code < 200)) http_nodata = 1;
     if ((http_code == 301 || http_code == 302 || http_code == 303 || http_code == 307 || http_code == 308) && http_loc[0]) {
         if (++http_redirs > 6) { http_fail("Too many redirects"); return; }
+        if (http_code != 307 && http_code != 308) http_post_len = 0;
         char nu[320]; url_join(http_url, http_loc, nu, sizeof nu);
         if (http_sock >= 0) { tcp_free(http_sock); http_sock = -1; }
         n_copy(http_url, nu, sizeof http_url);
@@ -768,9 +794,7 @@ static void http_tick(void) {
             if (tls_begin(http_sock, http_host) < 0) { http_fail(tls_err()); return; }
             n_copy(http_msg, "Secure handshake...", sizeof http_msg); http_st = H_TLS; http_t = now;
         } else if (tcp_connected(http_sock)) {
-            char req[420]; int o = 0;
-            const char *parts[] = { "GET ", http_path, " HTTP/1.1\r\nHost: ", http_host, "\r\nUser-Agent: LeactedOS/7\r\nAccept: */*\r\nConnection: close\r\n\r\n" };
-            for (int k = 0; k < 5; k++) for (const char *c = parts[k]; *c && o < (int)sizeof req - 1; c++) req[o++] = *c;
+            char req[1700]; int o = http_build_req(req, sizeof req);
             if (tcp_write(http_sock, (const u8 *)req, o) != o) { http_fail("Request too long"); return; }
             n_copy(http_msg, "Waiting for the server...", sizeof http_msg); http_st = H_HEAD; http_t = now;
         } else if (s->st == T_CLOSED) {
@@ -783,9 +807,7 @@ static void http_tick(void) {
         int r = tls_step();
         if (r < 0) { http_fail(tls_err()); return; }
         if (r == 1) {
-            char req[420]; int o = 0;
-            const char *parts[] = { "GET ", http_path, " HTTP/1.1\r\nHost: ", http_host, "\r\nUser-Agent: LeactedOS/7\r\nAccept: */*\r\nConnection: close\r\n\r\n" };
-            for (int k = 0; k < 5; k++) for (const char *c = parts[k]; *c && o < (int)sizeof req - 1; c++) req[o++] = *c;
+            char req[1700]; int o = http_build_req(req, sizeof req);
             if (tls_write((const u8 *)req, o) != o) { http_fail("Request too long"); return; }
             http_secure = tls.secure ? 2 : 1;
             n_copy(http_msg, "Waiting for the server...", sizeof http_msg); http_st = H_HEAD; http_t = now;

@@ -1,0 +1,1 @@
+FAIL line 35: http_st == H_DONE && http_code == 200 && http_tls && http_secure == 2 && http_len == 100000 && !memcmp(http_body, mid, 100000)  (http_st=8 msg='Certificate is not valid yet (or the PC clock is wrong)' code=0 len=0)

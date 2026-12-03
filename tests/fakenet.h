@@ -109,9 +109,9 @@ static void build_page(const char *path) {
     free(page); page = malloc(300000); page_n = 0;
     char *p = (char *)page;
 #define ADD(...) (page_n += sprintf(p + page_n, __VA_ARGS__))
-    int fi = -1; for (int k = 0; k < fake_nfiles; k++) if (!strcmp(fake_files[k].path, path)) fi = k;
+    int fi = -1; for (int k = 0; k < fake_nfiles; k++) { size_t pl = strlen(fake_files[k].path); if (!strncmp(fake_files[k].path, path, pl) && (path[pl] == 0 || path[pl] == 63)) fi = k; }
     if (fi >= 0) {
-        { int pl = (int)strlen(path); const char *ct = pl > 5 && !strcmp(path + pl - 5, ".html") ? "text/html" : pl > 4 && !strcmp(path + pl - 4, ".css") ? "text/css" : pl > 3 && !strcmp(path + pl - 3, ".js") ? "application/javascript" : "application/octet-stream";
+        { int pl = (int)strlen(path); const char *ct = !strncmp(path, "/echo", 5) ? "text/html" : pl > 5 && !strcmp(path + pl - 5, ".html") ? "text/html" : pl > 4 && !strcmp(path + pl - 4, ".css") ? "text/css" : pl > 3 && !strcmp(path + pl - 3, ".js") ? "application/javascript" : "application/octet-stream";
           ADD("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", ct, fake_files[fi].n); }
         memcpy(page + page_n, fake_files[fi].d, (size_t)fake_files[fi].n); page_n += fake_files[fi].n;
     } else if (!strcmp(path, "/")) {

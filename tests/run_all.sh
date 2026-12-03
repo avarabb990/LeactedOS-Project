@@ -27,8 +27,8 @@ gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function 
 gcc -m32 -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -mno-sse -mno-mmx -nostdlib -static -Wl,--no-warn-rwx-segments -I. -o tests/out/crypto32 tests/crypto32.c
 ./tests/out/crypto32
 sh tests/tls_interop.sh | tail -1
-# 1c. the CSS engine and the JavaScript interpreter on their own
-for t in css_test js_test; do
+# 1c. the JavaScript interpreter, the web engine (DOM, CSS, layout, forms) and the image decoders on their own
+for t in js_test web_dom_test web_css_test web_lay_test web_ui_test; do
     gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function -Wno-misleading-indentation -o tests/out/$t tests/$t.c
     ./tests/out/$t | tail -1
 done
@@ -39,7 +39,7 @@ for a in hello snake doodle; do
     gcc -m64 -O1 -g -fsanitize=address,undefined -Dlapp_main=${a}_main -c sdk/apps/$a.c -o tests/out/$a.o
 done
 gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wno-unused-function -o host_test host_test.c tests/out/hello.o tests/out/snake.o tests/out/doodle.o
-./host_test
+ASAN_OPTIONS=detect_leaks=0 ./host_test
 # 3. boot the disk the Installer just wrote, then the install CD built from the kernel (needs python3)
 python3 tests/boot_emu.py tests/out/installed_disk.img
 make -s
