@@ -26,8 +26,12 @@ static inline const char *lapp_check(const uint8_t *f, uint32_t len, struct lapp
     if (h->magic != LAPP_MAGIC) return "Not a LeactedOS app (bad signature)";
     if (h->format != LAPP_FORMAT) return "Unsupported app file version";
     if (h->api_min > LAPP_API_VERSION) return "App needs a newer LeactedOS";
-    if (h->nreloc > LAPP_MAX_RELOC || h->image_size > LAPP_MAX_MEM || h->bss_size > LAPP_MAX_MEM) return "App is too big (64 KB limit)";
-    if (h->image_size + h->bss_size > LAPP_MAX_MEM) return "App is too big (64 KB limit)";
+    int big = (h->flags & LAPP_F_BIG) != 0;
+    uint32_t maxmem = big ? LAPP_BIG_MEM : LAPP_MAX_MEM, maxrel = big ? LAPP_BIG_RELOC : LAPP_MAX_RELOC;
+    if (h->flags & ~LAPP_F_BIG) return "Unsupported app file version";
+    if (big && h->api_min < 2) return "Bad big app (needs API 2)";
+    if (h->nreloc > maxrel || h->image_size > maxmem || h->bss_size > maxmem || h->image_size + h->bss_size > maxmem)
+        return big ? "App is too big (12 MB limit)" : "App is too big (64 KB limit)";
     uint32_t need = LAPP_HDR_SIZE + h->image_size + h->nreloc * 4u;
     if (len < need) return "App file is truncated";
     if (h->entry_off >= h->image_size) return "App has a bad entry point";
@@ -37,7 +41,7 @@ static inline const char *lapp_check(const uint8_t *f, uint32_t len, struct lapp
     return 0;
 }
 
-/* Copy the image into mem (LAPP_MAX_MEM bytes), clear bss and add `base`
+/* Copy the image into mem (LAPP_MAX_MEM bytes, or LAPP_BIG_MEM for a big app), clear bss and add `base`
  * (the address mem will have when the app runs) to every relocation. */
 static inline const char *lapp_load(const uint8_t *f, const struct lapp_header *h, uint8_t *mem, uint32_t base) {
     const uint8_t *img = f + LAPP_HDR_SIZE, *rel = img + h->image_size;

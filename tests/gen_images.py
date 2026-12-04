@@ -86,3 +86,9 @@ if os.path.isdir(appdir):
     open(os.path.join(out, "norepo.img"), "wb").write(mkfat.build(16, {"README.TXT": b"no index here\n"}))
     open(os.path.join(out, "badindex.img"), "wb").write(mkfat.build(16, {"leact-repo.txt": b"hello|pkg/hello.lapp\n"}))
 print("images written to", out)
+
+# big files for API 2 (DOOM): a 6 MB file in the root and a 3.5 MB one in a sub-folder, FAT16 with an MBR
+game = prng(6000000, 11); wad = prng(3500000, 12)
+open(os.path.join(out, "exp_game.wad"), "wb").write(game)
+open(os.path.join(out, "exp_doom1.wad"), "wb").write(wad)
+open(os.path.join(out, "bigfat.img"), "wb").write(mkfat.build(16, {"GAME.WAD": game, "README.TXT": b"x\n", "Games": {"doom1.wad": wad}}, size_mb=40, mbr=True))

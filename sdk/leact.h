@@ -15,15 +15,19 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  1
+#define LAPP_API_VERSION  2
 #define LAPP_HDR_SIZE     64
-#define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB */
+#define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
+#define LAPP_F_BIG        1               /* header flag: a big app (API 2): up to LAPP_BIG_MEM, one at a time */
+#define LAPP_BIG_MEM      (12u << 20)     /* image + bss of a big app: 12 MB */
+#define LAPP_BIG_RELOC    65536u
+#define LAPP_BIG_FILE     (3u << 20)      /* biggest .lapp file of a big app */
 
 struct lapp_header {
     uint32_t magic;          /* LAPP_MAGIC                                    */
     uint16_t format;         /* LAPP_FORMAT                                   */
-    uint16_t flags;          /* reserved, 0                                   */
+    uint16_t flags;          /* 0, or LAPP_F_BIG (needs api_min >= 2)         */
     uint32_t api_min;        /* lowest kernel API version the app needs       */
     uint32_t entry_off;      /* offset of lapp_main inside the image          */
     uint32_t image_size;     /* bytes of code+data stored in the file         */
@@ -100,6 +104,19 @@ struct leact_api {
 
     /* current theme colours (refreshed before every event) */
     uint32_t c_face, c_text, c_light, c_dark;
+
+    /* ---- API version 2 (apps that use these set api_min = 2) ---- */
+    /* keyboard state: code = PS/2 set-1 scancode, plus 0x80 for the grey "extended" keys
+     * (arrows 0x80|0x48.., right Ctrl 0x80|0x1D ...). Returns 1 while the key is held. */
+    int  (*key_held)(int code);
+    /* draw w*h pixels (0xRRGGBB, row after row) stretched to dw*dh (nearest neighbour) */
+    void (*blit_scaled)(int x, int y, int dw, int dh, const uint32_t *rgb, int w, int h);
+    /* big files: LeactedFS root, then the root and first-level folders of every FAT drive.
+     * Up to 4 open at once; read at any offset. */
+    int      (*bigfile_open)(const char *name);                    /* handle, or -1 */
+    uint32_t (*bigfile_size)(int h);
+    int      (*bigfile_read)(int h, uint32_t off, void *buf, uint32_t len);   /* bytes read */
+    void     (*bigfile_close)(int h);
 };
 
 /* Every app defines exactly one entry point with this macro. */

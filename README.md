@@ -136,3 +136,8 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * Pages are laid out in pixels with CSS boxes, flexbox, grid and tables; buttons, text boxes, checkboxes and dropdowns look and work like real ones; images (BMP/GIF/PNG/JPEG) show up. See *Browser: real layout, forms and images* above.
 * Hover highlights and the link address in the status bar, scrolling in pixels, POST forms.
 * The kernel stack is 256 KB and the kernel uses about 34 MB of RAM when running (use `-m 128` or more).
+
+## v23: big apps and DOOM
+* **LAPP API 2 / big apps.** An app built with `mkapp.py --big` may use up to **12 MB** of memory (and 64K relocations; the file can be up to 3 MB). One big app runs at a time; small apps (64 KB, API 1) are unchanged. New API calls: `key_held` (is a key down, by scancode), `blit_scaled` (stretched picture), and `bigfile_open/size/read/close` (read any file of any size at any offset: LeactedFS root, then the root and first-level folders of every FAT drive).
+* **DOOM** (`sdk/doom/`, built with `make -C sdk/doom`): the doomgeneric engine plus a tiny C library (`sdk/doom/libc.c`, no floating point). Window 512x384. Needs a game file on a FAT drive: `DOOM1.WAD`, `DOOM.WAD`, `DOOM2.WAD` or `FREEDOOM1.WAD` (Freedoom is free: https://freedoom.github.io). Copy `doom.lapp` (from `releases/`) and the WAD onto a FAT disk (see `tools/mkfat.py`), attach it with `-drive`, open the drive in the File Manager and double-click `DOOM.LAPP`. Controls: arrows move, Ctrl fire, Space use, Shift run, Alt strafe, `,` `.` strafe, 1-7 weapons, Esc menu, Tab map. No sound yet.
+* The kernel now uses about 50 MB of RAM (run QEMU with `-m 128` or more).

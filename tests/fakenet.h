@@ -106,7 +106,7 @@ static void fake_add_file(const char *path, const u8 *d, int n) {
 }
 static u8 pat(int i) { return (u8)('A' + (i * 7 + i / 13) % 26); }
 static void build_page(const char *path) {
-    free(page); page = malloc(300000); page_n = 0;
+    free(page); page = malloc(700000); page_n = 0;
     char *p = (char *)page;
 #define ADD(...) (page_n += sprintf(p + page_n, __VA_ARGS__))
     int fi = -1; for (int k = 0; k < fake_nfiles; k++) { size_t pl = strlen(fake_files[k].path); if (!strncmp(fake_files[k].path, path, pl) && (path[pl] == 0 || path[pl] == 63)) fi = k; }
@@ -154,8 +154,8 @@ static void build_page(const char *path) {
         ADD("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 100000\r\n\r\n");
         for (int i = 0; i < 100000; i++) page[page_n++] = pat(i);
     } else if (!strcmp(path, "/huge")) {
-        ADD("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 250000\r\n\r\n");
-        for (int i = 0; i < 250000; i++) page[page_n++] = pat(i);
+        ADD("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 600000\r\n\r\n");
+        for (int i = 0; i < 600000; i++) page[page_n++] = pat(i);
     } else if (!strcmp(path, "/close")) {
         ADD("HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nno length, ends when the server closes");
     } else if (!strcmp(path, "/nodata")) {

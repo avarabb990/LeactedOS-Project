@@ -59,7 +59,8 @@ static void a_button(int x, int y, int w, int h, const char *l, int p) {
     (void)p; a_rect(x, y, w, h, 0xD4D0C8); a_frame(x, y, w, h, 0x404040); a_text(x + (w - slen(l) * 8) / 2, y + (h - 8) / 2, l, 0);
 }
 static void a_blit(int x, int y, int w, int h, const uint32_t *s) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, s[j * w + i] & 0xFFFFFF); }
-static uint32_t a_ticks(void) { return now; }
+static int auto_adv;               /* big apps: every look at the clock moves it on (nothing else would, in a test) */
+static uint32_t a_ticks(void) { if (auto_adv) now++; return now; }
 static uint32_t a_rand(void) { if (rnd_i < 32 && rnd_seq[rnd_i] != 0xFFFFFFFFu) return rnd_seq[rnd_i++]; rnd_state = rnd_state * 1103515245u + 12345u; return (rnd_state >> 8) ^ (now >> 3); }
 static void a_beep(uint32_t hz, uint32_t ms) { (void)ms; nbeeps++; last_hz = hz; }
 static void a_set_title(const char *s) { (void)s; }
@@ -79,17 +80,41 @@ static int a_file_write(const char *n, const void *b, uint32_t len) {
 static int a_file_delete(const char *n) { int i = ffind(n); if (i < 0) return -1; fused[i] = 0; return 0; }
 static int a_file_name(int idx, char *o, uint32_t max) { int k = 0; for (int i = 0; i < 8; i++) if (fused[i]) { if (k++ == idx) { for (uint32_t j = 0; j < max; j++) { o[j] = fname[i][j]; if (!o[j]) break; } return fsize[i]; } } return -1; }
 
+/* ---- API 2: held keys, scaled blit, big files (one file, given on the command line) ---- */
+static uint8_t held[256];
+static char wad_path[256], wad_base[64]; static int wad_fd = -1; static uint32_t wad_size;
+static void a_blit_scaled(int x, int y, int dw, int dh, const uint32_t *s, int w, int h) {
+    for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) put(x + i, y + j, s[(j * h / dh) * w + i * w / dw] & 0xFFFFFF);
+}
+static int a_key_held(int c) { return c >= 0 && c < 256 && held[c]; }
+static int ieq(const char *a, const char *b) { for (; *a && *b; a++, b++) { char x = *a, y = *b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return 0; } return *a == *b; }
+static int a_bigfile_open(const char *n) {
+    if (!wad_path[0] || !ieq(n, wad_base)) return -1;
+    if (wad_fd < 0) { wad_fd = sc(5, (int)wad_path, 0, 0); if (wad_fd < 0) return -1; wad_size = (uint32_t)sc(19, wad_fd, 0, 2); }
+    return 0;
+}
+static uint32_t a_bigfile_size(int h) { (void)h; return wad_size; }
+static int a_bigfile_read(int h, uint32_t off, void *b, uint32_t len) {
+    (void)h; if (off >= wad_size) return 0; if (len > wad_size - off) len = wad_size - off;
+    sc(19, wad_fd, (int)off, 0); uint32_t got = 0;
+    while (got < len) { int r = sc(3, wad_fd, (int)((uint8_t *)b + got), (int)(len - got)); if (r <= 0) break; got += r; }
+    return (int)got;
+}
+static void a_bigfile_close(int h) { (void)h; }
+
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
     a_rect, a_frame, a_line, a_circle, a_pixel, a_text, a_text_scaled, a_button, a_blit,
     a_ticks, a_rand, a_beep, a_set_title, a_close, a_log,
     a_file_read, a_file_write, a_file_delete, a_file_name,
     0xD4D0C8, 0x000000, 0xFFFFFF, 0x716F64,
+    a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
 static uint8_t arena[2][LAPP_MAX_MEM] __attribute__((aligned(16)));
-static uint8_t filebuf[LAPP_HDR_SIZE + LAPP_MAX_MEM + LAPP_MAX_RELOC * 4];
+static uint8_t bigarena[LAPP_BIG_MEM] __attribute__((aligned(4096)));
+static uint8_t filebuf[LAPP_BIG_FILE];
 
 typedef int (*entry_fn)(const struct leact_api *, const struct leact_event *);
 static entry_fn entry; static struct lapp_header hdr;
@@ -292,13 +317,42 @@ static uint32_t scenario_stopwatch(void) {
     return hash_canvas();
 }
 
+/* a big app (DOOM): run it for a while with scripted keys, save pictures */
+static void tick_n(int n) { for (int i = 0; i < n; i++) { now += 3; send(EV_TICK, 0, 0, 0); } }
+static void press(int sc_, int ticks_down) { held[sc_] = 1; tick_n(ticks_down); held[sc_] = 0; tick_n(2); }
+static void shot(const char *base, int n) {
+    char path[200]; int k = 0; while (base[k] && k < 190) { path[k] = base[k]; k++; }
+    path[k++] = '_'; path[k++] = '0' + n; path[k++] = '.'; path[k++] = 'p'; path[k++] = 'p'; path[k++] = 'm'; path[k] = 0;
+    write_ppm(path);
+}
+static int scenario_big(const char *shots) {
+    auto_adv = 1;
+    send(EV_INIT, 0, 0, 0);
+    out("  after init, log: "); out(klen > 150 ? klog + klen - 150 : klog); out("\n");
+    redraw();
+    for (int k = 0; k < 120; k++) tick_n(10);                    /* title/demo screens */
+    redraw(); if (shots) shot(shots, 0);
+    press(0x1C, 3); tick_n(30); press(0x1C, 3); tick_n(30); press(0x1C, 3); tick_n(30);   /* menu -> new game -> episode -> skill */
+    press(0x1C, 3);
+    for (int k = 0; k < 40; k++) tick_n(10);                     /* level loads */
+    redraw(); if (shots) shot(shots, 1);
+    held[0x80 | 0x48] = 1; tick_n(100); held[0x80 | 0x48] = 0;   /* walk forward */
+    held[0x80 | 0x4D] = 1; tick_n(20); held[0x80 | 0x4D] = 0;    /* turn */
+    held[0x1D] = 1; tick_n(4); held[0x1D] = 0; tick_n(20);       /* fire */
+    redraw(); if (shots) shot(shots, 2);
+    CHECK(!closed);
+    return 0;
+}
+static const char *big_shots;
 static int run_one(int which, uint32_t *hash) {
     reset_state();
-    uint32_t base = (uint32_t)(uintptr_t)arena[which];
-    const char *err = lapp_load(filebuf, &hdr, arena[which], base);
+    uint8_t *mem = (hdr.flags & LAPP_F_BIG) ? bigarena : arena[which];
+    uint32_t base = (uint32_t)(uintptr_t)mem;
+    const char *err = lapp_load(filebuf, &hdr, mem, base);
     if (err) { out("  load error: "); out(err); out("\n"); return 1; }
-    entry = (entry_fn)(uintptr_t)(arena[which] + hdr.entry_off);
+    entry = (entry_fn)(uintptr_t)(mem + hdr.entry_off);
     ox = 0; oy = 0; ow = hdr.win_w; oh = hdr.win_h;
+    if (hdr.flags & LAPP_F_BIG) { *hash = (uint32_t)scenario_big(big_shots); return 0; }
     if (nameeq(hdr.name, "Hello")) *hash = scenario_hello();
     else if (nameeq(hdr.name, "Snake")) *hash = scenario_snake();
     else if (nameeq(hdr.name, "Doodle")) *hash = scenario_doodle();
@@ -317,6 +371,14 @@ void c_main(int argc, char **argv) {
     CHECK(n > 0);
     const char *err = lapp_check(filebuf, n, &hdr);
     if (err) { out("  check failed: "); out(err); out("\n"); sc(1, 1, 0, 0); }
+    if (hdr.flags & LAPP_F_BIG) {      /* run32 doom.lapp out-prefix game.wad */
+        out(argv[1]); out(" (big app)\n");
+        if (argc > 3) { int k = 0; while (argv[3][k] && k < 255) { wad_path[k] = argv[3][k]; k++; } wad_path[k] = 0; int b = 0; for (int q = 0; q < k; q++) if (wad_path[q] == '/') b = q + 1; int m = 0; while (wad_path[b + m] && m < 63) { wad_base[m] = wad_path[b + m]; m++; } wad_base[m] = 0; }
+        big_shots = argc > 2 ? argv[2] : 0;
+        uint32_t h = 0; reset_state();
+        if (run_one(0, &h)) fails++;
+        out(fails ? "  RESULT: FAILED\n" : "  RESULT: ok\n"); sc(1, fails ? 1 : 0, 0, 0);
+    }
     out(argv[1]); out(" ("); out(hdr.name); out(") at two addresses\n");
     uint32_t h0 = 0, h1 = 0;
     CHECK((uint32_t)(uintptr_t)arena[0] != (uint32_t)(uintptr_t)arena[1]);

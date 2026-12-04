@@ -8,8 +8,9 @@ import argparse, struct, sys, zlib
 SHT_PROGBITS, SHT_NOBITS, SHT_REL = 1, 8, 9
 SHF_ALLOC = 2
 R_386_32, R_386_PC32, R_386_PLT32 = 1, 2, 4
-MAGIC, FORMAT, API_MIN = 0x5050414C, 1, 1
+MAGIC, FORMAT = 0x5050414C, 1
 MAX_MEM, MAX_RELOC = 65536, 4096
+BIG_MEM, BIG_RELOC = 12 << 20, 65536
 
 
 def die(msg):
@@ -39,6 +40,8 @@ def main():
     ap.add_argument("elf")
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--name", default="App")
+    ap.add_argument("--big", action="store_true", help="big app: up to 12 MB of memory, API 2, one runs at a time")
+    ap.add_argument("--api", type=int, default=0, help="lowest API version needed (default 1, or 2 with --big)")
     ap.add_argument("--size", default="320x200", help="client area, WIDTHxHEIGHT")
     a = ap.parse_args()
     try:
@@ -66,8 +69,9 @@ def main():
     while len(image) % 4:
         image.append(0)
     bss = bss_end - len(image) if bss_end > len(image) else 0
-    if len(image) + bss > MAX_MEM:
-        die("app needs %d bytes, limit is %d" % (len(image) + bss, MAX_MEM))
+    mem_limit = BIG_MEM if a.big else MAX_MEM
+    if len(image) + bss > mem_limit:
+        die("app needs %d bytes, limit is %d%s" % (len(image) + bss, mem_limit, "" if a.big else " (use --big for up to 12 MB)"))
 
     relocs = []
     for s in secs:
@@ -86,7 +90,7 @@ def main():
             else:
                 die("unsupported relocation type %d in %s (do not use -fPIC)" % (t, target["name"]))
     relocs = sorted(set(relocs))
-    if len(relocs) > MAX_RELOC:
+    if len(relocs) > (BIG_RELOC if a.big else MAX_RELOC):
         die("too many relocations")
     for r in relocs:
         if r + 4 > len(image):
@@ -95,7 +99,8 @@ def main():
         die("entry point outside the image")
 
     body = bytes(image) + b"".join(struct.pack("<I", r) for r in relocs)
-    hdr = struct.pack("<IHHIIIIIIHHI24s", MAGIC, FORMAT, 0, API_MIN, entry, len(image), bss,
+    api = a.api or (2 if a.big else 1)
+    hdr = struct.pack("<IHHIIIIIIHHI24s", MAGIC, FORMAT, 1 if a.big else 0, api, entry, len(image), bss,
                       len(relocs), zlib.crc32(body) & 0xFFFFFFFF, win_w, win_h, 0, a.name.encode())
     assert len(hdr) == 64
     open(a.output, "wb").write(hdr + body)

@@ -585,6 +585,22 @@ int main(void) {
     memcpy(bad, hello, hn); bad[4] = 7;                assert(!strcmp(lapp_check(bad, hn, &h), "Unsupported app file version"));
     memcpy(bad, hello, hn); bad[12] = 0xFF; bad[13] = 0xFF; assert(!strcmp(lapp_check(bad, hn, &h), "App has a bad entry point"));
     memcpy(bad, hello, hn); bad[16] = 0xFF; bad[17] = 0xFF; assert(!strcmp(lapp_check(bad, hn, &h), "App is too big (64 KB limit)"));
+    { /* big apps (API 2): flag + api_min 2, up to 12 MB; the same size without the flag is refused */
+      u8 big[64 + 64]; memset(big, 0, sizeof big); struct lapp_header *bh = (struct lapp_header *)big;
+      bh->magic = LAPP_MAGIC; bh->format = LAPP_FORMAT; bh->flags = LAPP_F_BIG; bh->api_min = 2; bh->entry_off = 0; bh->image_size = 64; bh->bss_size = 8u << 20;
+      bh->win_w = 300; bh->win_h = 200; memcpy(bh->name, "Big", 4); bh->crc32 = lapp_crc32(big + 64, 64);
+      struct lapp_header t2; assert(!lapp_check(big, sizeof big, &t2) && (t2.flags & LAPP_F_BIG));
+      bh->flags = 0; assert(!strcmp(lapp_check(big, sizeof big, &t2), "App is too big (64 KB limit)"));
+      bh->flags = LAPP_F_BIG; bh->bss_size = 13u << 20; assert(!strcmp(lapp_check(big, sizeof big, &t2), "App is too big (12 MB limit)"));
+      bh->bss_size = 100; bh->api_min = 1; assert(!strcmp(lapp_check(big, sizeof big, &t2), "Bad big app (needs API 2)"));
+      bh->api_min = 2; bh->flags = LAPP_F_BIG | 4; assert(!strcmp(lapp_check(big, sizeof big, &t2), "Unsupported app file version"));
+      /* only one big app at a time; a small app still starts next to it */
+      bh->flags = LAPP_F_BIG; bh->bss_size = 100; assert(!lapp_start(big, sizeof big, "BIG.LAPP", hello_main));
+      assert(xapp[0].used && xapp[0].big && xapp[0].mem == app_big);
+      assert(!strcmp(lapp_start(big, sizeof big, "BIG.LAPP", hello_main), "A big app is already running (only one at a time)"));
+      assert(!lapp_start(hello, hn, "HELLO.LAPP", hello_main) && !xapp[1].big && xapp[1].mem == app_mem[1]);
+      close_app(A_EXT0); close_app(A_EXT1); assert(!xapp[0].used && !xapp[1].used);
+      assert(!lapp_start(big, sizeof big, "BIG.LAPP", hello_main)); close_app(A_EXT0); }
     { /* a relocation that points outside the image is caught while loading (CRC fixed up) */
       memcpy(bad, hello, hn); struct lapp_header t; lapp_check(bad, hn, &t);
       u8 *last = bad + LAPP_HDR_SIZE + t.image_size + (t.nreloc - 1) * 4; last[0] = 0xF0; last[1] = 0xFF;
@@ -642,6 +658,30 @@ int main(void) {
     assert(xapi.file_read("NOPE", 0, 0) == -1 && xapi.file_write("X", "y", 200000) == -1);
     { char nm[24]; int k, found = 0; for (k = 0; k < FS_MAX; k++) if (xapi.file_name(k, nm, sizeof nm) >= 0 && !strcmp(nm, "T1.BIN")) found = 1; assert(found); }
     assert(xapi.file_delete("T1.BIN") == 0 && xapi.file_delete("T1.BIN") == -1);
+    { /* big files (API 2): any size, read at any offset, from FAT drives (root and first-level folders) or the LeactedFS root */
+      int sg, sd; u8 *keep = fakedisk[3]; u32 keeps = fakesect[3];
+      fakedisk[3] = loadimg("tests/out/bigfat.img", &fakesect[3]); drv[3].sectors = fakesect[3]; drive_probe(3);
+      u8 *game = slurp("tests/out/exp_game.wad", &sg), *d1 = slurp("tests/out/exp_doom1.wad", &sd);
+      int h = xapi.bigfile_open("game.wad"), h2 = xapi.bigfile_open("DOOM1.WAD");
+      assert(h >= 0 && h2 >= 0 && h != h2 && xapi.bigfile_size(h) == (u32)sg && xapi.bigfile_size(h2) == (u32)sd);
+      static u8 buf[300000];
+      assert(xapi.bigfile_read(h, 0, buf, 100) == 100 && !memcmp(buf, game, 100));
+      assert(xapi.bigfile_read(h, 123457, buf, 70001) == 70001 && !memcmp(buf, game + 123457, 70001));          /* starts mid-cluster, crosses clusters */
+      assert(xapi.bigfile_read(h, 5999000, buf, 5000) == 1000 && !memcmp(buf, game + 5999000, 1000));            /* clipped at the end */
+      assert(xapi.bigfile_read(h, 6000000, buf, 10) == 0);
+      assert(xapi.bigfile_read(h, 4096, buf, 4096) == 4096 && !memcmp(buf, game + 4096, 4096));                  /* backwards after a far read: restarts the chain */
+      for (u32 o = 0; o < 3400000; o += 299989) { assert(xapi.bigfile_read(h2, o, buf, 100000) == 100000 && !memcmp(buf, d1 + o, 100000)); }
+      for (int k = 0; k < 40; k++) { u32 o = (u32)(k * 7919u * 131u) % (u32)(sg - 3000); assert(xapi.bigfile_read(h, o, buf, 3000) == 3000 && !memcmp(buf, game + o, 3000)); }
+      assert(xapi.bigfile_open("nothere.wad") < 0);
+      xapi.bigfile_close(h); xapi.bigfile_close(h2); assert(xapi.bigfile_size(h) == 0);
+      { int hs[5], n = 0; for (int k = 0; k < 5; k++) hs[k] = xapi.bigfile_open("game.wad"); for (int k = 0; k < 5; k++) if (hs[k] >= 0) { n++; xapi.bigfile_close(hs[k]); } assert(n == 4); }
+      assert(xapi.file_write("SMALLWAD.BIN", "0123456789", 10) == 0);
+      h = xapi.bigfile_open("smallwad.bin"); assert(h >= 0 && xapi.bigfile_size(h) == 10 && xapi.bigfile_read(h, 3, buf, 100) == 7 && !memcmp(buf, "3456789", 7)); xapi.bigfile_close(h);
+      xapi.file_delete("SMALLWAD.BIN");
+      assert(xapi.key_held(0x1D) == 0); kbd_scancode(0x1D); assert(xapi.key_held(0x1D) == 1); kbd_scancode(0x9D); assert(xapi.key_held(0x1D) == 0);
+      kbd_scancode(0xE0); kbd_scancode(0x48); assert(xapi.key_held(0x80 | 0x48) == 1 && xapi.key_held(0x48) == 0); kbd_scancode(0xE0); kbd_scancode(0xC8); assert(xapi.key_held(0x80 | 0x48) == 0);
+      while (kq_pop()) {}
+      free(game); free(d1); free(fakedisk[3]); fakedisk[3] = keep; fakesect[3] = keeps; drv[3].sectors = keeps; drive_probe(3); }
     assert(xapi.size == sizeof(struct leact_api) && xapi.version == LAPP_API_VERSION);
     { u32 a = xapi.rand(), b = xapi.rand(); assert(a != b); }
 

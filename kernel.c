@@ -324,6 +324,20 @@ static void blit_argb(int x, int y, int w, int h, const u32 *src) {
         }
     }
 }
+static void blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) {   /* nearest neighbour, opaque 0xRRGGBB */
+    if (dw < 1 || dh < 1 || sw < 1 || sh < 1 || dw > 2048 || dh > 2048 || sw > 2048 || sh > 2048) return;
+    u32 xs = ((u32)sw << 16) / (u32)dw, ys = ((u32)sh << 16) / (u32)dh;
+    int i0 = x < clx0 ? clx0 - x : 0, i1 = x + dw > clx1 ? clx1 - x : dw;
+    if (i0 >= i1) return;
+    for (int j = 0; j < dh; j++) {
+        int py = y + j;
+        if (py < cly0 || py >= cly1) continue;
+        const u32 *row = src + (int)(((u32)j * ys) >> 16) * sw;
+        u32 *o = back + py * W + x;
+        u32 sx = (u32)i0 * xs;
+        for (int i = i0; i < i1; i++, sx += xs) o[i] = row[sx >> 16] & 0xFFFFFF;
+    }
+}
 static void drawf(int x, int y, u32 c, const char *f, ...) {
     char b[96]; va_list ap; va_start(ap, f); kvsnprintf(b, sizeof b, f, ap); va_end(ap);
     draw_str(x, y, b, c);
@@ -564,6 +578,7 @@ static const char sc_hi[] = "\0\x1b" "!@#$%^&*()_+" "\b\t" "QWERTYUIOP{}" "\n\0"
 
 static int kq[64], kq_h, kq_t;
 static int k_shift, k_ctrl, k_caps, k_ext;
+static u8 kheld[256];                  /* 1 while a key is down: scancode, +128 for the grey (E0) keys */
 
 static void kq_push(int k) {
     int n = (kq_t + 1) & 63;
@@ -579,6 +594,7 @@ static void kbd_scancode(u8 sc) {
     if (sc == 0xE0) { k_ext = 1; return; }
     int rel = sc & 0x80; u8 code = sc & 0x7F;
     int ext = k_ext; k_ext = 0;
+    kheld[(ext ? 128 : 0) | code] = rel ? 0 : 1;
     if (ext) {
         if (rel) return;
         switch (code) {
@@ -1399,11 +1415,12 @@ static void close_app(int a) {
 /* ------------------------------------------------------------------ */
 /* Loadable apps (.lapp): slots, kernel API, event dispatch            */
 /* ------------------------------------------------------------------ */
-#define APP_FILE_MAX (LAPP_HDR_SIZE + LAPP_MAX_MEM + LAPP_MAX_RELOC * 4u)
+#define APP_FILE_MAX LAPP_BIG_FILE            /* biggest .lapp file we load (small apps are far below it) */
 typedef int (*lapp_entry_fn)(const struct leact_api *, const struct leact_event *);
-struct xapp { int used, want_close; u32 entry; u8 *mem; char title[25]; lapp_entry_fn native; };
+struct xapp { int used, want_close, big; u32 entry; u8 *mem; char title[25]; lapp_entry_fn native; };
 static struct xapp xapp[N_EXT];
 static u8 app_mem[N_EXT][LAPP_MAX_MEM] __attribute__((aligned(16)));
+static u8 app_big[LAPP_BIG_MEM] __attribute__((aligned(4096)));      /* memory of the one big app (API 2) that may run */
 static u8 app_tmp[APP_FILE_MAX];
 static int xdraw, xox, xoy, xcur = -1;        /* drawing allowed / origin / running slot */
 static const char *lapp_run_fref(const struct fref *f);
@@ -1466,12 +1483,70 @@ static int x_file_name(int idx, char *out, u32 max) {
     }
     return -1;
 }
+
+/* ---- big files for API 2 apps: LeactedFS root, then FAT drives (root and first-level folders) ---- */
+struct bigf { int used, owner, kind, drive; u32 first, size, cidx, ccl; struct fatvol v; };
+static struct bigf bigf[4];
+static u8 bf_cbuf[65536]; static int bf_cdrive = -1; static u32 bf_ccl;
+static int bf_eq(const char *a, const char *b) { for (; *a && *b; a++, b++) if (klower(*a) != klower(*b)) return 0; return *a == *b; }
+static int x_bigfile_open(const char *name) {
+    if (!name || !*name) return -1;
+    int h = 0; while (h < 4 && bigf[h].used) h++;
+    if (h == 4) return -1;
+    struct bigf *b = &bigf[h]; memset(b, 0, sizeof *b);
+    int i = fs_find(name);
+    if (i >= 0 && !fs_isdir(i)) { b->kind = 1; b->first = (u32)i; b->size = fsdir[i].size; b->used = 1; b->owner = xcur; return h; }
+    for (int d = 0; d < N_DRIVES; d++) {
+        if (!drv[d].present) continue;
+        struct fatvol v; if (!fat_mount(d, &v)) continue;
+        struct dent ent[96]; struct dent sub[96];
+        int n = fat_readdir(&v, v.root_cluster, ent, 96);
+        for (int k = 0; k < n; k++) if (!ent[k].isdir && bf_eq(ent[k].name, name)) { b->kind = 2; b->drive = d; b->first = ent[k].cluster; b->size = ent[k].size; b->v = v; b->used = 1; b->owner = xcur; return h; }
+        for (int k = 0; k < n; k++) if (ent[k].isdir && ent[k].cluster >= 2) {
+            int m = fat_readdir(&v, ent[k].cluster, sub, 96);
+            for (int q = 0; q < m; q++) if (!sub[q].isdir && bf_eq(sub[q].name, name)) { b->kind = 2; b->drive = d; b->first = sub[q].cluster; b->size = sub[q].size; b->v = v; b->used = 1; b->owner = xcur; return h; }
+        }
+    }
+    return -1;
+}
+static u32 x_bigfile_size(int h) { return h >= 0 && h < 4 && bigf[h].used ? bigf[h].size : 0; }
+static void x_bigfile_close(int h) { if (h >= 0 && h < 4) bigf[h].used = 0; }
+static int x_bigfile_read(int h, u32 off, void *buf, u32 len) {
+    if (h < 0 || h >= 4 || !bigf[h].used || !buf) return 0;
+    struct bigf *b = &bigf[h];
+    if (off >= b->size) return 0;
+    if (len > b->size - off) len = b->size - off;
+    if (b->kind == 1) { memcpy(buf, fsdata[b->first] + off, len); return (int)len; }
+    const struct fatvol *v = &b->v; u32 csz = v->spc * 512, got = 0; u8 *o = buf;
+    if (csz > sizeof bf_cbuf || !b->first) return 0;
+    u32 idx = off / csz;
+    if (!b->ccl || idx < b->cidx) { b->cidx = 0; b->ccl = b->first; }
+    while (b->cidx < idx && b->ccl >= 2) { b->ccl = fat_next(v, b->ccl); b->cidx++; }
+    while (got < len && b->ccl >= 2) {
+        u32 in = (off + got) % csz, n = csz - in < len - got ? csz - in : len - got;
+        if (in == 0 && n == csz) { if (!ata_read(v->drive, v->data_lba + (b->ccl - 2) * v->spc, (int)v->spc, o + got)) break; }
+        else {
+            if (bf_cdrive != v->drive || bf_ccl != b->ccl) {
+                if (!ata_read(v->drive, v->data_lba + (b->ccl - 2) * v->spc, (int)v->spc, bf_cbuf)) { bf_cdrive = -1; break; }
+                bf_cdrive = v->drive; bf_ccl = b->ccl;
+            }
+            memcpy(o + got, bf_cbuf + in, n);
+        }
+        got += n;
+        if ((off + got) % csz == 0) { b->ccl = fat_next(v, b->ccl); b->cidx++; }
+    }
+    return (int)got;
+}
+static int x_key_held(int code) { return code >= 0 && code < 256 && kheld[code]; }
+static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + x, xoy + y, dw, dh, src, sw, sh); }
 static struct leact_api xapi = {
     .size = sizeof(struct leact_api), .version = LAPP_API_VERSION,
     .rect = x_rect, .frame = x_frame, .line = x_line, .circle = x_circle, .pixel = x_pixel,
     .text = x_text, .text_scaled = x_text_scaled, .button = x_button, .blit = x_blit,
     .ticks = x_ticks, .rand = x_rand, .beep = x_beep, .set_title = x_set_title, .close = x_close, .log = x_log,
     .file_read = x_file_read, .file_write = x_file_write, .file_delete = x_file_delete, .file_name = x_file_name,
+    .key_held = x_key_held, .blit_scaled = x_blit_scaled,
+    .bigfile_open = x_bigfile_open, .bigfile_size = x_bigfile_size, .bigfile_read = x_bigfile_read, .bigfile_close = x_bigfile_close,
 };
 
 /* deliver one event to the app living in window slot a */
@@ -1494,6 +1569,7 @@ static void xapp_on_close(int a) {
     int s = a - A_EXT0;
     if (s < 0 || s >= N_EXT || !xapp[s].used) return;
     xcall(a, EV_CLOSE, 0, 0, 0, 0);
+    for (int h = 0; h < 4; h++) if (bigf[h].used && bigf[h].owner == s) bigf[h].used = 0;
     xapp[s].used = 0; xapp[s].want_close = 0; xapp[s].native = 0;
 }
 static void xapp_reap(void) {
@@ -3934,7 +4010,7 @@ static void task_draw(int x, int y, int w, int h) {
     draw_str(x + 8, y + 202, "System", C_TEXT);
     u32 s = ticks / 100;
     drawf(x + 12, y + 216, C_TEXT, "Uptime  : %02u:%02u:%02u", (s / 3600) % 100, (s / 60) % 60, s % 60);
-    u32 used_kb = (u32)((sizeof back + sizeof bgimg + sizeof fsdata + sizeof canvas + sizeof tg + sizeof app_mem + sizeof app_tmp + 65536) / 1024);
+    u32 used_kb = (u32)((sizeof back + sizeof bgimg + sizeof fsdata + sizeof canvas + sizeof tg + sizeof app_mem + sizeof app_big + sizeof app_tmp + 65536) / 1024);
     drawf(x + 12, y + 230, C_TEXT, "Kernel  : %u KB of %u KB", used_kb, mem_kb ? mem_kb : used_kb);
     int bw = w - 24, fill = mem_kb ? (int)((u32)bw * used_kb / mem_kb) : bw;
     if (fill < 2) fill = 2;
@@ -4412,13 +4488,16 @@ static void clamp_win(struct win *w) {
 static const char *lapp_start(const u8 *file, u32 len, const char *fname, lapp_entry_fn native) {
     struct lapp_header h; const char *err = lapp_check(file, len, &h);
     if (err) return err;
+    int big = (h.flags & LAPP_F_BIG) != 0;
     int s = 0; while (s < N_EXT && xapp[s].used) s++;
     if (s == N_EXT) return "Too many apps running (4 at most)";
-    err = lapp_load(file, &h, app_mem[s], (u32)(uintptr_t)app_mem[s]);
+    if (big) for (int k = 0; k < N_EXT; k++) if (xapp[k].used && xapp[k].big) return "A big app is already running (only one at a time)";
+    u8 *mem = big ? app_big : app_mem[s];
+    err = lapp_load(file, &h, mem, (u32)(uintptr_t)mem);
     if (err) return err;
     struct xapp *p = &xapp[s];
     memset(p, 0, sizeof *p);
-    p->used = 1; p->mem = app_mem[s]; p->entry = h.entry_off; p->native = native;
+    p->used = 1; p->big = big; p->mem = mem; p->entry = h.entry_off; p->native = native;
     kstrcpy(p->title, h.name[0] ? h.name : fname, sizeof p->title);
     int a = A_EXT0 + s; struct win *w = &wins[a];
     w->title = p->title; w->w = h.win_w + 6; w->h = h.win_h + 6 + TITLE_H;

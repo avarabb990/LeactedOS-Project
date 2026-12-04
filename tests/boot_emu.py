@@ -12,7 +12,7 @@ class Fault(Exception): pass
 M = 0xFFFFFFFF
 class CPU:
     def __init__(s, disk, variant=0):
-        s.mem = bytearray(64 * 1024 * 1024)
+        s.mem = bytearray(128 * 1024 * 1024)
         s.r = [0] * 8
         s.seg = [dict(sel=0, base=0, limit=0xFFFF) for _ in range(6)]   # es cs ss ds fs gs
         s.ip = 0; s.pe = 0; s.cs32 = 0; s.fl = dict(C=0, Z=0, S=0, O=0)
