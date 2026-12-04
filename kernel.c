@@ -130,12 +130,13 @@ static int ksnprintf(char *b, int n, const char *f, ...) {
 /* ------------------------------------------------------------------ */
 /* Global state                                                        */
 /* ------------------------------------------------------------------ */
-#define W 640
-#define H 480
+#define MAXW 1280         /* biggest screen we can use */
+#define MAXH 1024
+static int W = 640, H = 480;   /* current screen size (changed in Settings) */
 #define TB_H 28          /* taskbar height */
 
-static u32 back[W * H];  /* double buffer */
-static u32 bgimg[W * H]; /* pre-rendered wallpaper */
+static u32 back[MAXW * MAXH];  /* double buffer (rows are W pixels apart) */
+static u32 bgimg[MAXW * MAXH]; /* pre-rendered wallpaper */
 static volatile u32 *lfb;
 static volatile u32 ticks;          /* 100 Hz */
 static u32 mem_kb;
@@ -243,7 +244,7 @@ static void rtc_read(struct rtc *t) {
 /* ------------------------------------------------------------------ */
 /* Graphics                                                            */
 /* ------------------------------------------------------------------ */
-static int clx0 = 0, cly0 = 0, clx1 = W, cly1 = H;
+static int clx0 = 0, cly0 = 0, clx1 = 640, cly1 = 480;
 static void clip_set(int x, int y, int w, int h) {
     clx0 = x < 0 ? 0 : x; cly0 = y < 0 ? 0 : y;
     clx1 = x + w > W ? W : x + w; cly1 = y + h > H ? H : y + h;
@@ -371,6 +372,12 @@ static const struct theme themes[N_THEMES] = {
       RGB(60, 96, 160), RGB(150, 160, 178), RGB(255, 255, 255), RGB(90, 100, 120),
       RGB(244, 244, 246), RGB(20, 20, 30), RGB(60, 110, 190), RGB(255, 255, 255), RGB(92, 142, 210), RGB(50, 100, 180), RGB(60, 96, 160) },
 };
+/* ---- screen size (Bochs/QEMU VBE registers: any of these modes can be switched to at run time) ---- */
+static void theme_apply(int id);
+static const short scr_modes[][2] = { {640, 480}, {800, 600}, {1024, 768}, {1280, 1024} };
+#define N_MODES 4
+static int scr_mode;
+static void set_mode(int idx);
 static int th_id;
 static const struct theme *th = &themes[0];
 static int show_icons = 1;
@@ -631,7 +638,7 @@ static void kbd_scancode(u8 sc) {
     kq_push((u8)c);
 }
 
-static int mx = W / 2, my = H / 2, mbtn;
+static int mx = 320, my = 240, mbtn;
 static u8 mpkt[3]; static int mcyc;
 
 static void mouse_byte(u8 b) {
@@ -1366,7 +1373,7 @@ static struct win wins[N_APPS] = {
     [A_CLOCK]   = { 0, 0, 330, 40, 260, 310, "Clock" },
     [A_ABOUT]   = { 0, 0, 200, 60, 340, 288, "About LeactedOS" },
     [A_INSTALL] = { 0, 0, 140, 70, 380, 250, "LeactedOS Installer" },
-    [A_SETTINGS] = { 0, 0, 120, 50, 380, 300, "Settings" },
+    [A_SETTINGS] = { 0, 0, 120, 50, 380, 342, "Settings" },
     [A_TASK]    = { 0, 0, 100, 30, 380, 336, "Task Manager" },
     [A_CALC]    = { 0, 0, 260, 40, 232, 300, "Calculator" },
     [A_BROWSER] = { 0, 0, 20, 8, 600, 412, "Browser" },
@@ -1449,7 +1456,7 @@ static int x_text_scaled(int x, int y, const char *s, u32 c, int sc) {
 }
 static void x_button(int x, int y, int w, int h, const char *l, int pr) { if (xdraw) button(xox + x, xoy + y, w, h, l, pr); }
 static void x_blit(int x, int y, int w, int h, const u32 *src) {
-    if (xdraw && src && w > 0 && h > 0 && w <= 640 && h <= 480) blit_argb(xox + x, xoy + y, w, h, src);
+    if (xdraw && src && w > 0 && h > 0 && w <= MAXW && h <= MAXH) blit_argb(xox + x, xoy + y, w, h, src);
 }
 static u32 x_ticks(void) { return ticks; }
 static void x_beep(u32 hz, u32 ms) { beep(hz, ms > 1000 ? 1000 : ms); }
@@ -1537,6 +1544,23 @@ static int x_bigfile_read(int h, u32 off, void *buf, u32 len) {
     }
     return (int)got;
 }
+static int area_x0, area_y0, area_y1;
+static void clamp_win(struct win *w);
+static void x_screen(int *w, int *h) { if (w) *w = W; if (h) *h = H; }
+static void x_set_size(int w, int h) {                  /* resize this app's window contents (API 2) */
+    if (xcur < 0) return;
+    if (w < 64) w = 64;
+    if (h < 48) h = 48;
+    if (w > W - 6) w = W - 6;
+    if (h > area_y1 - area_y0 - 6 - TITLE_H) h = area_y1 - area_y0 - 6 - TITLE_H;
+    struct win *wn_ = &wins[A_EXT0 + xcur];
+    wn_->w = w + 6; wn_->h = h + 6 + TITLE_H;
+    clamp_win(wn_);
+    if (wn_->x + wn_->w > W) wn_->x = W - wn_->w;
+    if (wn_->y + wn_->h > area_y1) wn_->y = area_y1 - wn_->h;
+    if (wn_->x < area_x0) wn_->x = area_x0;
+    if (wn_->y < area_y0) wn_->y = area_y0;
+}
 static int x_key_held(int code) { return code >= 0 && code < 256 && kheld[code]; }
 static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + x, xoy + y, dw, dh, src, sw, sh); }
 static struct leact_api xapi = {
@@ -1545,7 +1569,7 @@ static struct leact_api xapi = {
     .text = x_text, .text_scaled = x_text_scaled, .button = x_button, .blit = x_blit,
     .ticks = x_ticks, .rand = x_rand, .beep = x_beep, .set_title = x_set_title, .close = x_close, .log = x_log,
     .file_read = x_file_read, .file_write = x_file_write, .file_delete = x_file_delete, .file_name = x_file_name,
-    .key_held = x_key_held, .blit_scaled = x_blit_scaled,
+    .key_held = x_key_held, .blit_scaled = x_blit_scaled, .screen_size = x_screen, .set_size = x_set_size,
     .bigfile_open = x_bigfile_open, .bigfile_size = x_bigfile_size, .bigfile_read = x_bigfile_read, .bigfile_close = x_bigfile_close,
 };
 
@@ -1582,7 +1606,7 @@ static void xapp_tick(void) {
 /* ------------------------------------------------------------------ */
 /* Terminal                                                            */
 /* ------------------------------------------------------------------ */
-#define TCMAX 78                 /* widest console: LeactedCmd, full screen */
+#define TCMAX 158                /* widest console: LeactedCmd, full screen at 1280 wide */
 static int tc_n = 56, tr_n = 29;   /* columns / visible rows (desktop Terminal 56x29, LeactedCmd 78x46) */
 #define TC tc_n
 #define TR tr_n
@@ -2503,8 +2527,10 @@ static void cmd_leactget(char **av, int ac) {
 }
 static void tclear(void);
 static int start_open;
+static int cmd_cols(void) { int c = W / 8 - 2; return c > TCMAX ? TCMAX : c; }
+static int cmd_rows(void) { return (H - 20) / 10; }
 static void set_cmd_mode(int on) {
-    cmd_mode = on; tc_n = on ? TCMAX : 56; tr_n = on ? 46 : 29;
+    cmd_mode = on; tc_n = on ? cmd_cols() : 56; tr_n = on ? cmd_rows() : 29;
     tclear(); ilen = 0; iline[0] = 0;
     if (on) { for (int a = 0; a < N_APPS; a++) if (a != A_TERM && wins[a].open) close_app(a); start_open = 0; }
     if (!on) open_app(A_TERM);
@@ -2539,7 +2565,7 @@ static void cmd_help(void) {
     tputs(" tls [verify on|off]   proxy [on|off|HOST:PORT]  (old https gateway)\n");
     tputs("System\n");
     tputs(" disk fsupgrade date uptime mem about history\n");
-    tputs(" theme xp|unity|kde  beep [hz]  super  clear\n");
+    tputs(" theme xp|unity|kde  screen 640|800|1024|1280  beep [hz]  super  clear\n");
     tputs(" reboot  shutdown  exit\n");
     tputs("PgUp / PgDn scroll the output.\n");
 }
@@ -2713,6 +2739,13 @@ static void run_cmd(char *line) {
         cmd_appinfo(av[1]);
     }
     else if (!kstrcmp(c, "install")) open_app(A_INSTALL);
+    else if (!kstrcmp(c, "screen")) {
+        int m = -1;
+        if (ac >= 2) for (int i = 0; i < N_MODES; i++) { char t[8]; ksnprintf(t, sizeof t, "%d", scr_modes[i][0]); if (!kstrcmp(av[1], t)) m = i; }
+        if (m < 0) { tprintf("Screen: %dx%d\nUsage: screen 640 | 800 | 1024 | 1280\n", W, H); return; }
+        set_mode(m); settings_save();
+        tprintf("Screen: %dx%d\n", W, H);
+    }
     else if (!kstrcmp(c, "theme")) {
         int t = -1;
         if (ac >= 2) {
@@ -3473,6 +3506,7 @@ static int fs_resolve_path(const char *path) {
     return found;
 }
 static int k_ieq(const char *a, const char *b) { while (*a && klower(*a) == klower(*b)) { a++; b++; } return !*a && !*b; }
+
 static const char *icon_label[12];
 static int app_by_name(const char *s) {
     for (int a = 0; a < N_APPS && a < 15; a++) if (k_ieq(s, app_names[a])) return a;
@@ -3897,8 +3931,8 @@ static void install_click(int rx, int ry) {
 static char set_msg[40];
 
 static void settings_save(void) {
-    char b[96];
-    int n = ksnprintf(b, sizeof b, "theme=%d\nicons=%d\nterm=%d\nvol=%d\nmute=%d\nchime=%d\n", th_id, show_icons, term_color_idx, au_vol, au_mute, au_chime);
+    char b[112];
+    int n = ksnprintf(b, sizeof b, "theme=%d\nicons=%d\nterm=%d\nvol=%d\nmute=%d\nchime=%d\nscreen=%d\n", th_id, show_icons, term_color_idx, au_vol, au_mute, au_chime, scr_mode);
     int sd = sys_dir();
     int i = fs_create_in(sd, "SETTINGS.CFG");
     if (i < 0) { kstrcpy(set_msg, "Not saved (disk full)", sizeof set_msg); return; }
@@ -3910,12 +3944,13 @@ static void settings_load(void) {
     int i = fs_find_in(sys_dir(), "SETTINGS.CFG");
     if (i < 0) i = fs_find("SETTINGS.CFG");
     if (i < 0) return;
-    char b[97]; u32 n = fsdir[i].size > 96 ? 96 : fsdir[i].size;
+    char b[113]; u32 n = fsdir[i].size > 112 ? 112 : fsdir[i].size;
     memcpy(b, fsdata[i], n); b[n] = 0;
     for (char *p = b; *p;) {
         if (!memcmp(p, "vol=", 4)) { int v = 0; for (const char *q = p + 4; *q >= '0' && *q <= '9'; q++) v = v * 10 + (*q - '0'); if (v <= 100) au_vol = v; }
         else if (!memcmp(p, "mute=", 5) && (p[5] == '0' || p[5] == '1')) au_mute = p[5] - '0';
         else if (!memcmp(p, "chime=", 6) && (p[6] == '0' || p[6] == '1')) au_chime = p[6] - '0';
+        else if (!memcmp(p, "screen=", 7) && p[7] >= '0' && p[7] < '0' + N_MODES) scr_mode = p[7] - '0';
         char v = (p[0] && p[1] && p[2] && p[3] && p[4] && p[5]) ? p[6] : 0;
         if (!memcmp(p, "theme=", 6) && v >= '0' && v < '0' + N_THEMES) th_id = v - '0';
         else if (!memcmp(p, "icons=", 6) && (v == '0' || v == '1')) show_icons = v - '0';
@@ -3966,6 +4001,13 @@ static void settings_draw(int x, int y, int w, int h) {
         rect(x + 12 + i * 40, y + 208, 32, 18, term_cols[i]);
         frame(x + 12 + i * 40, y + 208, 32, 18, i == term_color_idx ? RGB(255, 0, 255) : C_DARK);
     }
+    draw_str(x + 8, y + 236, "Screen size", C_TEXT);
+    for (int i = 0; i < N_MODES; i++) {
+        char t[12]; ksnprintf(t, sizeof t, "%dx%d", scr_modes[i][0], scr_modes[i][1]);
+        int bx = x + 12 + i * 88, sel = i == scr_mode;
+        rect(bx, y + 250, 82, 20, sel ? RGB(255, 255, 255) : C_FACE); frame(bx, y + 250, 82, 20, sel ? RGB(49, 106, 197) : C_DARK);
+        draw_str(bx + 41 - slen(t) * 4, y + 256, t, C_TEXT);
+    }
     drawf(x + 8, y + h - 20, C_DARK, "%s", set_msg[0] ? set_msg : "Settings are kept in SETTINGS.CFG");
     button(x + w - 74, y + h - 30, 62, 22, "Close", 0);
 }
@@ -3976,6 +4018,8 @@ static void settings_click(int rx, int ry) {
     if (inrect(rx, ry, 12, 168, 150, 14)) { show_icons = !show_icons; settings_save(); return; }
     for (int i = 0; i < 4; i++)
         if (inrect(rx, ry, 12 + i * 40, 208, 32, 18)) { term_color_idx = i; settings_save(); return; }
+    for (int i = 0; i < N_MODES; i++)
+        if (inrect(rx, ry, 12 + i * 88, 250, 82, 20)) { if (i != scr_mode) { set_mode(i); settings_save(); } return; }
     if (inrect(rx, ry, w - 74, h - 30, 62, 22)) close_app(A_SETTINGS);
 }
 
@@ -4528,6 +4572,32 @@ static void theme_apply(int id) {
     start_open = 0;
     build_wallpaper();
     for (int a = 0; a < N_APPS; a++) clamp_win(&wins[a]);
+}
+
+static void set_mode(int idx) {
+    if (idx < 0 || idx >= N_MODES) return;
+    scr_mode = idx;
+    int nw = scr_modes[idx][0], nh = scr_modes[idx][1];
+#ifndef HOST
+    vbe_write(4, 0);
+    vbe_write(1, (u16)nw); vbe_write(2, (u16)nh); vbe_write(3, 32);
+    vbe_write(6, (u16)nw); vbe_write(7, (u16)nh); vbe_write(8, 0); vbe_write(9, 0);
+    vbe_write(4, 0x41);
+#endif
+    W = nw; H = nh;
+    clip_reset();
+    memset(back, 0, (size_t)W * H * 4);
+    if (mx > W - 1) mx = W - 1;
+    if (my > H - 1) my = H - 1;
+    theme_apply(th_id);
+    if (idx > 0) {                                           /* the Browser is the app that profits most from room: let it fill the screen */
+        struct win *b = &wins[A_BROWSER];
+        b->w = W - 40; b->h = H - 68; b->x = area_x0 + 20; b->y = area_y0 + 8;
+        if (b->x + b->w > W) b->w = W - b->x - 8;
+        if (b->y + b->h > area_y1) b->h = area_y1 - b->y - 8;
+    } else { wins[A_BROWSER].w = 600; wins[A_BROWSER].h = 412; wins[A_BROWSER].x = 20; wins[A_BROWSER].y = 8; }
+    for (int a = 0; a < N_APPS; a++) clamp_win(&wins[a]);
+    if (cmd_mode) { tc_n = cmd_cols(); tr_n = cmd_rows(); }
 }
 
 static const char *icon_label[12] = { "Terminal", "Notepad", "Paint", "Files", "Clock", "About", "Install", "Settings", "Tasks", "Calc", "Browser", "Reboot" };
@@ -5447,7 +5517,7 @@ static void os_init(u32 magic, const u32 *mbi) {
     net_init();
     audio_init();
     splash(80, "Files and settings");
-    theme_apply(th_id);
+    if (scr_modes[scr_mode][0] != W || scr_modes[scr_mode][1] != H) set_mode(scr_mode); else theme_apply(th_id);
     splash(100, "Desktop");
     sleep_ticks(cmd_mode ? 20 : 70);
     if (recovery_mode) { rec_start(); return; }

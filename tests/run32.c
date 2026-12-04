@@ -22,8 +22,8 @@ static int fails;
 #define CHECK(c) do { if (!(c)) { out("  FAIL: " #c " (line "); outn(__LINE__); out(")\n"); fails++; } } while (0)
 
 /* ---- software canvas the app draws into ---- */
-#define CW 640
-#define CH 480
+#define CW 1280
+#define CH 1024
 static uint32_t cv[CW * CH];
 static int ox, oy, ow, oh;          /* window contents rectangle on the canvas */
 static int drawing;
@@ -101,6 +101,9 @@ static int a_bigfile_read(int h, uint32_t off, void *b, uint32_t len) {
     return (int)got;
 }
 static void a_bigfile_close(int h) { (void)h; }
+static int scr_w = 1024, scr_h = 768;
+static void a_screen_size(int *w, int *h) { *w = scr_w; *h = scr_h; }
+static void a_set_size(int w, int h) { ow = w; oh = h; }
 
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
@@ -108,7 +111,7 @@ static struct leact_api api = {
     a_ticks, a_rand, a_beep, a_set_title, a_close, a_log,
     a_file_read, a_file_write, a_file_delete, a_file_name,
     0xD4D0C8, 0x000000, 0xFFFFFF, 0x716F64,
-    a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close,
+    a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close, a_screen_size, a_set_size,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */

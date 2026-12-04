@@ -1,5 +1,5 @@
 /* DOOM for LeactedOS: platform layer for doomgeneric (https://github.com/ozkl/doomgeneric).
- * Window 512x384 (the 320x200 picture stretched to 4:3). Needs the game data (DOOM1.WAD, DOOM.WAD,
+ * Window 512x384 on a 640x480 screen, up to 1024x768 on bigger ones (320x200 stretched to 4:3). Needs the game data (DOOM1.WAD, DOOM.WAD,
  * DOOM2.WAD, FREEDOOM1.WAD ...) on a FAT drive or in the LeactedFS root. */
 #include <stdint.h>
 #include <string.h>
@@ -14,9 +14,6 @@ extern char lc_errmsg[200];
 
 int drone;                    /* referenced by doomgeneric's network code */
 int net_client_connected;
-
-#define WIN_W 512
-#define WIN_H 384
 
 static int running, failed, started;
 static char status[120];
@@ -93,6 +90,10 @@ LAPP_MAIN {
         for (int i = 0; wads[i]; i++) { int h = api->bigfile_open(wads[i]); if (h >= 0) { api->bigfile_close(h); found = wads[i]; break; } }
         if (!found) { stop("No game data found.\nCopy DOOM1.WAD (or DOOM.WAD, DOOM2.WAD, FREEDOOM1.WAD)\nonto a FAT drive, then start DOOM again."); return 0; }
         strncpy(wadname, found, sizeof wadname - 1);
+        { int sw = 640, sh = 480; api->screen_size(&sw, &sh);         /* the biggest 4:3 window that fits the screen */
+          if (sw >= 1280 && sh >= 1024) api->set_size(1024, 768);
+          else if (sw >= 1024 && sh >= 768) api->set_size(800, 600);
+          else if (sw >= 800 && sh >= 600) api->set_size(640, 480); }
         argv_[0] = "doom"; argv_[1] = "-iwad"; argv_[2] = wadname; argv_[3] = "-nosound"; argv_[4] = "-nomusic"; argv_[5] = 0;
         lc_errmsg[0] = 0; running = 1;
         api->set_title("DOOM");
@@ -103,7 +104,7 @@ LAPP_MAIN {
         if (running) { poll_keys(); call_game(0); }
         return 0;
     case EV_DRAW:
-        if (running && DG_ScreenBuffer) { api->blit_scaled(0, 0, WIN_W, WIN_H, DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY); }
+        if (running && DG_ScreenBuffer) { api->blit_scaled(0, 0, ev->w, ev->h, DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY); }
         else {
             api->rect(0, 0, ev->w, ev->h, 0x000000);
             api->text(16, 16, "DOOM", 0xFF3030);

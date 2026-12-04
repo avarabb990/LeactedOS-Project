@@ -141,3 +141,9 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * **LAPP API 2 / big apps.** An app built with `mkapp.py --big` may use up to **12 MB** of memory (and 64K relocations; the file can be up to 3 MB). One big app runs at a time; small apps (64 KB, API 1) are unchanged. New API calls: `key_held` (is a key down, by scancode), `blit_scaled` (stretched picture), and `bigfile_open/size/read/close` (read any file of any size at any offset: LeactedFS root, then the root and first-level folders of every FAT drive).
 * **DOOM** (`sdk/doom/`, built with `make -C sdk/doom`): the doomgeneric engine plus a tiny C library (`sdk/doom/libc.c`, no floating point). Window 512x384. Needs a game file on a FAT drive: `DOOM1.WAD`, `DOOM.WAD`, `DOOM2.WAD` or `FREEDOOM1.WAD` (Freedoom is free: https://freedoom.github.io). Copy `doom.lapp` (from `releases/`) and the WAD onto a FAT disk (see `tools/mkfat.py`), attach it with `-drive`, open the drive in the File Manager and double-click `DOOM.LAPP`. Controls: arrows move, Ctrl fire, Space use, Shift run, Alt strafe, `,` `.` strafe, 1-7 weapons, Esc menu, Tab map. No sound yet.
 * The kernel now uses about 50 MB of RAM (run QEMU with `-m 128` or more).
+
+## v24: bigger screens
+* **Screen size** in Settings (or `screen 800` in the Terminal): 640x480, 800x600, 1024x768 or 1280x1024. It switches at once (no reboot), is saved in `SETTINGS.CFG`, and is applied again at every start. Needs the QEMU standard VGA (`-vga std`, the default).
+* The Browser window grows to fill the screen, LeactedCmd uses the whole screen (up to 158 columns), and DOOM picks the biggest 4:3 window that fits (up to 1024x768).
+* Apps: new API calls `screen_size` and `set_size`; app windows may now be up to 1274x960.
+* Memory: the screen buffers are sized for 1280x1024, so the kernel uses about 62 MB of RAM (`-m 128` or more).

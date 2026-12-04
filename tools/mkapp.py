@@ -48,8 +48,8 @@ def main():
         win_w, win_h = (int(v) for v in a.size.lower().split("x"))
     except ValueError:
         die("--size must look like 320x200")
-    if not (64 <= win_w <= 620 and 48 <= win_h <= 420):
-        die("window size must be between 64x48 and 620x420")
+    if not (64 <= win_w <= 1274 and 48 <= win_h <= 960):
+        die("window size must be between 64x48 and 1274x960")
     if len(a.name.encode()) > 23:
         die("name is limited to 23 characters")
 

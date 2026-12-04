@@ -117,6 +117,8 @@ struct leact_api {
     uint32_t (*bigfile_size)(int h);
     int      (*bigfile_read)(int h, uint32_t off, void *buf, uint32_t len);   /* bytes read */
     void     (*bigfile_close)(int h);
+    void     (*screen_size)(int *w, int *h);       /* size of the whole screen (640x480 up to 1280x1024) */
+    void     (*set_size)(int w, int h);            /* resize this app's window contents (clamped to the desktop) */
 };
 
 /* Every app defines exactly one entry point with this macro. */

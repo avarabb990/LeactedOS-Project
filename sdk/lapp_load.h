@@ -35,7 +35,7 @@ static inline const char *lapp_check(const uint8_t *f, uint32_t len, struct lapp
     uint32_t need = LAPP_HDR_SIZE + h->image_size + h->nreloc * 4u;
     if (len < need) return "App file is truncated";
     if (h->entry_off >= h->image_size) return "App has a bad entry point";
-    if (h->win_w < 64 || h->win_w > 620 || h->win_h < 48 || h->win_h > 420) return "App has a bad window size";
+    if (h->win_w < 64 || h->win_w > 1274 || h->win_h < 48 || h->win_h > 960) return "App has a bad window size";
     if (lapp_crc32(f + LAPP_HDR_SIZE, h->image_size + h->nreloc * 4u) != h->crc32) return "App file is damaged (checksum)";
     h->name[23] = 0;
     return 0;

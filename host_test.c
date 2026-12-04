@@ -278,6 +278,23 @@ int main(void) {
     start_open = 1; frame_out("t8b_kde_menu.ppm"); start_open = 0;
     cmd("theme xp"); assert(th_id == TH_XP);
     frame_out("t9_xp.ppm");
+    /* screen sizes: switch in Settings, desktop is redrawn at the new size, the choice is saved and reloaded */
+    { for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+      open_app(A_SETTINGS); open_app(A_TERM); open_app(A_FILES); open_app(A_BROWSER);
+      for (int i = 1; i < N_MODES; i++) {
+          int ex = CX(A_SETTINGS), ey = CY(A_SETTINGS); raise_app(A_SETTINGS);
+          click(ex + 12 + i * 88 + 10, ey + 250 + 5);
+          assert(scr_mode == i && W == scr_modes[i][0] && H == scr_modes[i][1]);
+          for (int k = 0; k < N_APPS; k++) if (wins[k].open) assert(wins[k].y <= H - 26 && wins[k].x <= W - 80);
+          char fn[40]; snprintf(fn, sizeof fn, "t61_screen%d.ppm", i); frame_out(fn);
+          assert(back[(H - 1) * W + 3] != 0 || back[(H - 1) * W + W - 3] != 0);          /* the taskbar reaches the bottom edge */
+      }
+      scr_mode = 0; settings_load(); assert(scr_mode == 3);
+      cmd("theme unity"); frame_out("t62_screen_unity.ppm"); cmd("theme kde"); frame_out("t63_screen_kde.ppm"); cmd("theme xp");
+      cmd("screen 800"); assert(W == 800 && H == 600 && scr_mode == 1); cmd("screen 7"); assert(W == 800); cmd("screen 1280"); assert(W == 1280);
+      set_mode(2); set_cmd_mode(1); os_draw(); ppm("t64_cmd_1024.ppm"); set_cmd_mode(0); bsod_show("TEST", 1, 2); ppm("t65_bsod_1024.ppm"); splash(50, "Disk"); ppm("t66_splash_1024.ppm");
+      set_mode(0); assert(W == 640 && H == 480);
+      for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k); }
     /* settings persistence: theme survives a reload */
     cmd("theme unity");
     th_id = 0; show_icons = 1; term_color_idx = 0;
