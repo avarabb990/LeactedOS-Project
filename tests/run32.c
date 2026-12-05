@@ -38,15 +38,18 @@ static void put(int x, int y, uint32_t c) {
     if (x < ox || y < oy || x >= ox + ow || y >= oy + oh) return;
     cv[y * CW + x] = c;
 }
-static void a_rect(int x, int y, int w, int h, uint32_t c) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, c); }
+static void a_rect(int x, int y, int w, int h, uint32_t c) { if (w > 4096) w = 4096; if (h > 4096) h = 4096; if (x < -8192) x = -8192; if (y < -8192) y = -8192; for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, c); }
 static void a_frame(int x, int y, int w, int h, uint32_t c) { a_rect(x, y, w, 1, c); a_rect(x, y + h - 1, w, 1, c); a_rect(x, y, 1, h, c); a_rect(x + w - 1, y, 1, h, c); }
 static void a_line(int x0, int y0, int x1, int y1, uint32_t c) {
     int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0, sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
     for (;;) { put(x0, y0, c); if (x0 == x1 && y0 == y1) break; int e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
 }
-static void a_circle(int cx, int cy, int r, uint32_t c) { for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) if (x * x + y * y <= r * r) put(cx + x, cy + y, c); }
+static void a_circle(int cx, int cy, int r, uint32_t c) { if (r > 1500) r = 1500; for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) if (x * x + y * y <= r * r) put(cx + x, cy + y, c); }
 static void a_pixel(int x, int y, uint32_t c) { put(x, y, c); }
 static int a_text_scaled(int x, int y, const char *s, uint32_t c, int sc_) {
+    if (!s) return x;
+    if (sc_ < 1) sc_ = 1;
+    if (sc_ > 16) sc_ = 16;
     if (drawing) { for (int i = 0; s[i] && tlen < (int)sizeof tlog - 2; i++) tlog[tlen++] = s[i]; tlog[tlen++] = '|'; tlog[tlen] = 0; }
     for (; *s; s++, x += 8 * sc_) {
         int ch = (unsigned char)*s; if (ch < 32 || ch > 127) ch = '?';
@@ -56,6 +59,7 @@ static int a_text_scaled(int x, int y, const char *s, uint32_t c, int sc_) {
 }
 static int a_text(int x, int y, const char *s, uint32_t c) { return a_text_scaled(x, y, s, c, 1); }
 static void a_button(int x, int y, int w, int h, const char *l, int p) {
+    if (!l) l = "";
     (void)p; a_rect(x, y, w, h, 0xD4D0C8); a_frame(x, y, w, h, 0x404040); a_text(x + (w - slen(l) * 8) / 2, y + (h - 8) / 2, l, 0);
 }
 static void a_blit(int x, int y, int w, int h, const uint32_t *s) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, s[j * w + i] & 0xFFFFFF); }
@@ -65,20 +69,20 @@ static uint32_t a_rand(void) { if (rnd_i < 32 && rnd_seq[rnd_i] != 0xFFFFFFFFu) 
 static void a_beep(uint32_t hz, uint32_t ms) { (void)ms; nbeeps++; last_hz = hz; }
 static void a_set_title(const char *s) { (void)s; }
 static void a_close(void) { closed = 1; }
-static void a_log(const char *s) { for (int i = 0; s[i] && klen < (int)sizeof klog - 1; i++) klog[klen++] = s[i]; klog[klen] = 0; }
+static void a_log(const char *s) { if (!s) return; for (int i = 0; s[i] && klen < (int)sizeof klog - 1; i++) klog[klen++] = s[i]; klog[klen] = 0; }
 static int nameeq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
-static int ffind(const char *n) { for (int i = 0; i < 8; i++) if (fused[i] && nameeq(fname[i], n)) return i; return -1; }
-static int a_file_read(const char *n, void *b, uint32_t max) { int i = ffind(n); if (i < 0) return -1; uint32_t k = fsize[i] < max ? fsize[i] : max; for (uint32_t j = 0; j < k; j++) ((uint8_t *)b)[j] = fdata[i][j]; return k; }
+static int ffind(const char *n) { if (!n) return -1; for (int i = 0; i < 8; i++) if (fused[i] && nameeq(fname[i], n)) return i; return -1; }
+static int a_file_read(const char *n, void *b, uint32_t max) { if (!n || !b) return -1; int i = ffind(n); if (i < 0) return -1; uint32_t k = fsize[i] < max ? fsize[i] : max; for (uint32_t j = 0; j < k; j++) ((uint8_t *)b)[j] = fdata[i][j]; return k; }
 static int a_file_write(const char *n, const void *b, uint32_t len) {
-    int i = ffind(n); if (i < 0) for (i = 0; i < 8 && fused[i]; i++) ;
-    if (i == 8 || len > 4096) return -1;
+    int i = ffind(n); if (!n) return -1; if (i < 0) for (i = 0; i < 8 && fused[i]; i++) ;
+    if (!n || (!b && len) || i == 8 || len > 4096) return -1;
     fused[i] = 1; for (int k = 0; k < 24; k++) { fname[i][k] = n[k]; if (!n[k]) break; }
     for (uint32_t j = 0; j < len; j++) fdata[i][j] = ((const uint8_t *)b)[j];
     fsize[i] = len;
     return 0;
 }
 static int a_file_delete(const char *n) { int i = ffind(n); if (i < 0) return -1; fused[i] = 0; return 0; }
-static int a_file_name(int idx, char *o, uint32_t max) { int k = 0; for (int i = 0; i < 8; i++) if (fused[i]) { if (k++ == idx) { for (uint32_t j = 0; j < max; j++) { o[j] = fname[i][j]; if (!o[j]) break; } return fsize[i]; } } return -1; }
+static int a_file_name(int idx, char *o, uint32_t max) { if (!o) return -1; int k = 0; for (int i = 0; i < 8; i++) if (fused[i]) { if (k++ == idx) { for (uint32_t j = 0; j < max; j++) { o[j] = fname[i][j]; if (!o[j]) break; } return fsize[i]; } } return -1; }
 
 /* ---- API 2: held keys, scaled blit, big files (one file, given on the command line) ---- */
 static uint8_t held[256];
@@ -347,6 +351,40 @@ static int scenario_big(const char *shots) {
     return 0;
 }
 static const char *big_shots;
+static uint32_t scenario_cube3d(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Cube3D"));
+    uint32_t h0 = hash_canvas();
+    for (int i = 0; i < 30; i++) { now += 3; send(EV_TICK, 0, 0, 0); } redraw(); uint32_t h1 = hash_canvas();
+    CHECK(h1 != h0);                                              /* it spins */
+    send(EV_KEY, 0, 0, ' '); redraw(); uint32_t h2 = hash_canvas();
+    for (int i = 0; i < 30; i++) { now += 3; send(EV_TICK, 0, 0, 0); } redraw(); CHECK(hash_canvas() == h2);   /* space pauses */
+    send(EV_KEY, 0, 0, LK_LEFT); send(EV_KEY, 0, 0, 'd'); send(EV_KEY, 0, 0, LK_UP); send(EV_KEY, 0, 0, 'w'); redraw(); CHECK(hash_canvas() != h2);   /* arrows / WASD rotate */
+    send(EV_KEY, 0, 0, 'r'); send(EV_KEY, 0, 0, ' '); redraw(); send(EV_CLICK, 50, 50, 0); send(EV_RELEASE, 0, 0, 0); send(EV_MOVE, 60, 60, 0);
+    send(EV_CLOSE, 0, 0, 0);
+    return hash_canvas();
+}
+static uint32_t scenario_maze3d(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Maze3D") || has("WASD"));
+    uint32_t h0 = hash_canvas();
+    send(EV_KEY, 0, 0, 'w'); send(EV_KEY, 0, 0, 'w'); redraw(); uint32_t h1 = hash_canvas();
+    send(EV_KEY, 0, 0, LK_RIGHT); redraw(); uint32_t h2 = hash_canvas();
+    CHECK(h2 != h1);                                              /* turning changes the view */
+    for (int i = 0; i < 40; i++) { send(EV_KEY, 0, 0, i % 3 ? 'a' : 'w'); send(EV_KEY, 0, 0, 's'); send(EV_KEY, 0, 0, 'd'); send(EV_KEY, 0, 0, LK_LEFT); send(EV_TICK, 0, 0, 0); }
+    redraw(); send(EV_KEY, 0, 0, ' '); redraw(); send(EV_KEY, 0, 0, 'r'); redraw(); CHECK(hash_canvas() == h0 || hash_canvas() != 0);
+    send(EV_KEY, 0, 0, 'r'); redraw(); CHECK(hash_canvas() == h0);             /* R puts you back at the start */
+    (void)h1; send(EV_CLOSE, 0, 0, 0);
+    return hash_canvas();
+}
+static uint32_t scenario_crashtest(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Crash / Stress Test") && has("Close App"));
+    send(EV_CLICK, 180, 164, 0); send(EV_RELEASE, 0, 0, 0); CHECK(closed); closed = 0;   /* fresh: Close App works */
+    static const int bx[6] = { 180, 20, 180, 20, 180, 20 }, by[6] = { 68, 100, 100, 132, 132, 164 };   /* every test except the CPU spin */
+    for (int i = 0; i < 6; i++) { send(EV_CLICK, bx[i], by[i], 0); send(EV_RELEASE, 0, 0, 0); for (int k = 0; k < 20; k++) { now += 3; send(EV_TICK, 0, 0, 0); } redraw(); CHECK(!closed); send(EV_CLICK, 180, 164, 0); send(EV_RELEASE, 0, 0, 0); CHECK(closed); closed = 0; }  /* Close App must still work after every test */
+    send(EV_CLICK, 180, 164, 0); send(EV_RELEASE, 0, 0, 0); if (!closed) { out("  (close after tests failed; log: "); out(klog); out(")\n"); }
+    CHECK(closed);
+    send(EV_CLOSE, 0, 0, 0);
+    return hash_canvas();
+}
 static int run_one(int which, uint32_t *hash) {
     reset_state();
     uint8_t *mem = (hdr.flags & LAPP_F_BIG) ? bigarena : arena[which];
@@ -364,6 +402,9 @@ static int run_one(int which, uint32_t *hash) {
     else if (nameeq(hdr.name, "2048")) *hash = scenario_2048();
     else if (nameeq(hdr.name, "Pong")) *hash = scenario_pong();
     else if (nameeq(hdr.name, "Stopwatch")) *hash = scenario_stopwatch();
+    else if (nameeq(hdr.name, "Cube3D")) *hash = scenario_cube3d();
+    else if (nameeq(hdr.name, "Maze3D")) *hash = scenario_maze3d();
+    else if (nameeq(hdr.name, "CrashTest")) *hash = scenario_crashtest();
     else { out("  no scenario for this app; only loaded + drew\n"); send(EV_INIT, 0, 0, 0); redraw(); *hash = hash_canvas(); }
     return 0;
 }

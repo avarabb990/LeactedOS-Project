@@ -675,6 +675,23 @@ int main(void) {
     assert(xapi.file_read("NOPE", 0, 0) == -1 && xapi.file_write("X", "y", 200000) == -1);
     { char nm[24]; int k, found = 0; for (k = 0; k < FS_MAX; k++) if (xapi.file_name(k, nm, sizeof nm) >= 0 && !strcmp(nm, "T1.BIN")) found = 1; assert(found); }
     assert(xapi.file_delete("T1.BIN") == 0 && xapi.file_delete("T1.BIN") == -1);
+    { /* hostile API arguments (what an app like crashtest does): nothing may crash or draw outside the window */
+      xdraw = 1; xox = 100; xoy = 100; xcur = 0;
+      static const int ex[] = { 0, 1, -1, 7, 640, 100000, -100000, 0x7fffffff, (int)0x80000000, 0x40000000, -0x40000000 };
+      int ne = (int)(sizeof ex / sizeof ex[0]);
+      for (int a = 0; a < ne; a++) for (int b = 0; b < ne; b++) {
+          xapi.rect(ex[a], ex[b], ex[b], ex[a], 0xFF00FF); xapi.frame(ex[a], ex[b], ex[a], ex[b], 1); xapi.line(ex[a], ex[b], ex[b], ex[a], 2);
+          xapi.circle(ex[a], ex[b], ex[b], 3); xapi.pixel(ex[a], ex[b], 4);
+          xapi.text(ex[a], ex[b], "hi", 5); xapi.text_scaled(ex[a], ex[b], "hi", 6, ex[b]); xapi.button(ex[a], ex[b], ex[b], ex[a], "b", ex[a]);
+          xapi.blit(ex[a], ex[b], ex[b], ex[a], 0); xapi.blit_scaled(ex[a], ex[b], ex[b], ex[a], 0, ex[a], ex[b]);
+          static u32 px[16]; xapi.blit_scaled(ex[a], ex[b], ex[b], ex[a], px, 4, 4); xapi.blit(ex[a], ex[b], 4, 4, px);
+          xapi.set_size(ex[a], ex[b]); xapi.screen_size(0, 0);
+      }
+      xapi.text(0, 0, 0, 1); xapi.text_scaled(0, 0, 0, 1, 1); xapi.button(0, 0, 10, 10, 0, 0); xapi.set_title(0); xapi.log(0);
+      xapi.file_read(0, 0, 0); xapi.file_write(0, 0, 0); xapi.file_delete(0); xapi.file_name(-5, 0, 0); xapi.file_name(1 << 30, 0, 0);
+      xapi.bigfile_open(0); xapi.bigfile_read(-1, 0, 0, 0); xapi.bigfile_read(99, 0, 0, 0); xapi.bigfile_size(-7); xapi.bigfile_close(1000); xapi.beep(0, 0); xapi.beep(0xffffffffu, 0xffffffffu);
+      xapi.key_held(-1); xapi.key_held(100000);
+      xdraw = 0; xcur = -1; wins[A_EXT0].w = 200; wins[A_EXT0].h = 100; }
     { /* big files (API 2): any size, read at any offset, from FAT drives (root and first-level folders) or the LeactedFS root */
       int sg, sd; u8 *keep = fakedisk[3]; u32 keeps = fakesect[3];
       fakedisk[3] = loadimg("tests/out/bigfat.img", &fakesect[3]); drv[3].sectors = fakesect[3]; drive_probe(3);

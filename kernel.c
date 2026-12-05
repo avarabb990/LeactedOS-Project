@@ -1446,24 +1446,25 @@ static u32 x_rand(void) {
     xrng ^= xrng << 13; xrng ^= xrng >> 17; xrng ^= xrng << 5;
     return xrng;
 }
-static void x_rect(int x, int y, int w, int h, u32 c) { if (xdraw) rect(xox + x, xoy + y, w, h, c); }
-static void x_frame(int x, int y, int w, int h, u32 c) { if (xdraw) frame(xox + x, xoy + y, w, h, c); }
+#define XC(v) ((v) < -100000 ? -100000 : (v) > 100000 ? 100000 : (v))      /* app coordinates and sizes are clamped: no integer overflow */
+static void x_rect(int x, int y, int w, int h, u32 c) { if (xdraw) rect(xox + XC(x), xoy + XC(y), XC(w), XC(h), c); }
+static void x_frame(int x, int y, int w, int h, u32 c) { if (xdraw) frame(xox + XC(x), xoy + XC(y), XC(w), XC(h), c); }
 static void x_line(int x0, int y0, int x1, int y1, u32 c) {
     if (xdraw && x0 > -4000 && x0 < 4000 && y0 > -4000 && y0 < 4000 && x1 > -4000 && x1 < 4000 && y1 > -4000 && y1 < 4000)
         line(xox + x0, xoy + y0, xox + x1, xoy + y1, c);
 }
-static void x_circle(int cx, int cy, int r, u32 c) { if (xdraw && r >= 0 && r <= 300) fill_circle(xox + cx, xoy + cy, r, c); }
-static void x_pixel(int x, int y, u32 c) { if (xdraw) pset(xox + x, xoy + y, c); }
-static int x_text(int x, int y, const char *s, u32 c) { if (!xdraw) return x; return draw_str_s(xox + x, xoy + y, s, c, 1) - xox; }
+static void x_circle(int cx, int cy, int r, u32 c) { if (xdraw && r >= 0 && r <= 300) fill_circle(xox + XC(cx), xoy + XC(cy), r, c); }
+static void x_pixel(int x, int y, u32 c) { if (xdraw) pset(xox + XC(x), xoy + XC(y), c); }
+static int x_text(int x, int y, const char *s, u32 c) { if (!xdraw || !s) return x; return draw_str_s(xox + XC(x), xoy + XC(y), s, c, 1) - xox; }
 static int x_text_scaled(int x, int y, const char *s, u32 c, int sc) {
-    if (!xdraw) return x;
+    if (!xdraw || !s) return x;
     if (sc < 1) sc = 1;
     if (sc > 8) sc = 8;
-    return draw_str_s(xox + x, xoy + y, s, c, sc) - xox;
+    return draw_str_s(xox + XC(x), xoy + XC(y), s, c, sc) - xox;
 }
-static void x_button(int x, int y, int w, int h, const char *l, int pr) { if (xdraw) button(xox + x, xoy + y, w, h, l, pr); }
+static void x_button(int x, int y, int w, int h, const char *l, int pr) { if (xdraw && l) button(xox + XC(x), xoy + XC(y), XC(w), XC(h), l, pr ? 1 : 0); }
 static void x_blit(int x, int y, int w, int h, const u32 *src) {
-    if (xdraw && src && w > 0 && h > 0 && w <= MAXW && h <= MAXH) blit_argb(xox + x, xoy + y, w, h, src);
+    if (xdraw && src && w > 0 && h > 0 && w <= MAXW && h <= MAXH) blit_argb(xox + XC(x), xoy + XC(y), w, h, src);
 }
 static u32 x_ticks(void) { return ticks; }
 static void x_beep(u32 hz, u32 ms) { beep(hz, ms > 1000 ? 1000 : ms); }
@@ -1569,7 +1570,7 @@ static void x_set_size(int w, int h) {                  /* resize this app's win
     if (wn_->y < area_y0) wn_->y = area_y0;
 }
 static int x_key_held(int code) { return code >= 0 && code < 256 && kheld[code]; }
-static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + x, xoy + y, dw, dh, src, sw, sh); }
+static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + XC(x), xoy + XC(y), dw, dh, src, sw, sh); }
 static struct leact_api xapi = {
     .size = sizeof(struct leact_api), .version = LAPP_API_VERSION,
     .rect = x_rect, .frame = x_frame, .line = x_line, .circle = x_circle, .pixel = x_pixel,
