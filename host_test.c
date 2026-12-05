@@ -1072,6 +1072,23 @@ int main(void) {
     tclear(); cmd("leact-get repo http://local.test/repo"); assert(term_has("http://local.test/repo/"));
     fake_gw_hits = 0; tclear(); cmd("leact-get install doodle"); net_idle(8000); assert(term_has("Installed doodle") && fake_gw_hits == 0 && fs_find("doodle.lapp") >= 0);
     tclear(); cmd("leact-get remove doodle"); assert(term_has("Removed") && fs_find("doodle.lapp") < 0);
+    /* the App Store window: lists the repository, installs, runs and removes */
+    { st_state = 0; cmd("store"); assert(wins[A_STORE].open && st_state == 1 && tjob == TJ_STORE); assert(net_idle(5000) >= 0);
+      assert(st_state == 2 && lg_n == 5 && !strcmp(lg_apps[2].name, "doodle"));
+      int ex = CX(A_STORE), ey = CY(A_STORE), lw = CW(A_STORE) - 18; raise_app(A_STORE);
+      os_draw(); frame_out("t67_store.ppm");
+      int ry0 = ST_TOP + 2 * ST_ROW;
+      click(ex + lw - 206 + 10, ey + ry0 + 15); assert(tjob == TJ_STORE && st_dl == 2); assert(net_idle(8000) >= 0);
+      assert(fs_find("doodle.lapp") >= 0 && !strncmp(st_msg, "Installed doodle", 16)); os_draw(); frame_out("t68_store_installed.ppm");
+      click(ex + lw - 206 + 10, ey + ry0 + 15); net_idle(8000); assert(!strncmp(st_msg, "Already up to date", 18));
+      click(ex + lw - 140 + 10, ey + ry0 + 15); assert(xapp[0].used && !strcmp(xapp[0].title, "Doodle")); close_app(A_EXT0);
+      click(ex + lw - 74 + 10, ey + ry0 + 15); assert(fs_find("doodle.lapp") < 0 && !strncmp(st_msg, "Removed", 7));
+      click(ex + lw - 206 + 10, ey + ST_TOP + 4 * ST_ROW + 15); net_idle(8000); assert(strstr(st_msg, "Could not install") || strstr(st_msg, "ghost"));    /* "ghost" is missing on the server */
+      app_key(A_STORE, K_DOWN); app_key(A_STORE, K_END); app_key(A_STORE, 'r'); assert(st_state == 1); assert(net_idle(5000) >= 0 && st_state == 2);
+      close_app(A_STORE); assert(tjob == TJ_NONE);
+      start_open = 1; frame_out("t69_menu_store.ppm"); start_open = 0;
+      /* offline: no network card */
+      int keep = net_have_nic; net_have_nic = 0; st_state = 0; open_app(A_STORE); assert(st_state == 3 && strstr(st_msg, "network card")); close_app(A_STORE); net_have_nic = keep; }
     /* failures: gateway off, gateway down, wrong address, cancel */
     tclear(); cmd("leact-get repo default"); http_proxy_on = 0; cmd("leact-get list"); net_idle(5000); assert(term_has("Cannot reach the repository"));
     http_proxy_on = 1; fake_gw_down = 1; tclear(); cmd("leact-get list"); net_idle(20000); assert(term_has("Cannot reach the repository") && term_has("Gateway not reachable")); fake_gw_down = 0;

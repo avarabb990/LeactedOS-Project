@@ -1352,7 +1352,7 @@ static void power_off(void) {
 /* ------------------------------------------------------------------ */
 /* Window manager                                                      */
 /* ------------------------------------------------------------------ */
-enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_SOUND, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
+enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_SOUND, A_STORE, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
 #define N_EXT 4                  /* loaded apps (.lapp) that can run at once */
 #define N_PIN A_OPENWITH         /* apps shown in menus, launcher and on the desktop */
 static void theme_apply(int id);
@@ -1360,6 +1360,11 @@ static void settings_save(void);
 static void sound_draw(int x, int y, int w, int h);
 static void sound_click(int rx, int ry);
 static void sound_key(int k);
+static void store_draw(int x, int y, int w, int h);
+static void store_click(int rx, int ry);
+static void store_key(int k);
+static void store_open(void);
+static void store_close(void);
 static void sound_set_vol(int v);
 struct fref;
 static void sound_play_fref(const struct fref *f);
@@ -1381,8 +1386,9 @@ static struct win wins[N_APPS] = {
     [A_HEX]     = { 0, 0, 120, 50, 380, 330, "Hex Viewer" },
     [A_IMG]     = { 0, 0, 90, 40, 440, 360, "Image Viewer" },
     [A_SOUND]   = { 0, 0, 130, 60, 360, 258, "Sound" },
+    [A_STORE]   = { 0, 0, 60, 30, 520, 392, "App Store" },
 };
-static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer", "Sound" };
+static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer", "Sound", "App Store" };
 static int zo[N_APPS], nz;
 
 #define TITLE_H 22
@@ -1414,6 +1420,7 @@ static void xapp_on_close(int a);
 static int br_wait;
 static void http_cancel(void);
 static void close_app(int a) {
+    if (a == A_STORE && wins[a].open) store_close();
     if (a == A_BROWSER && br_wait) { http_cancel(); br_wait = 0; }
     if (a >= A_EXT0 && wins[a].open) xapp_on_close(a);
     wins[a].open = 0; wins[a].min = 0; z_remove(a);
@@ -2175,7 +2182,7 @@ static void login_start(int boot);
 static u32 pw_hash(const char *p);
 static void user_save(void);
 static void startup_run(void);
-enum { TJ_NONE, TJ_PING, TJ_LOOKUP, TJ_WGET, TJ_DHCP, TJ_LGET };
+enum { TJ_NONE, TJ_PING, TJ_LOOKUP, TJ_WGET, TJ_DHCP, TJ_LGET, TJ_STORE };
 static int tjob;
 static int net_job_ok(void);
 static void tjob_cancel(void);
@@ -2429,6 +2436,67 @@ static void lg_job_tick(void) {
     if (!lg_changed) tputs("Everything is up to date.\n");
     tjob = TJ_NONE;
 }
+
+/* ---- App Store window: the same repository as leact-get (online index + packages, or a repository disk) ---- */
+static int st_state;                 /* 0 not loaded, 1 loading the list, 2 ready, 3 failed */
+static int st_stage, st_dl = -1, st_sel, st_scroll;
+static char st_msg[96];
+static void store_job_tick(void);
+static void st_fail(const char *m) { st_state = 3; kstrcpy(st_msg, m, sizeof st_msg); }
+static int st_busy(void) {
+    if (tjob || http_active() || br_wait) { kstrcpy(st_msg, "The network is busy - try again in a moment.", sizeof st_msg); return 1; }
+    return 0;
+}
+static void st_refresh(void) {
+    struct tpath repo; lg_n = 0; st_sel = st_scroll = 0;
+    if (!lg_use_remote()) {                               /* a repository folder on an attached drive */
+        int n = lg_load(&repo);
+        if (n < 0) st_fail("Cannot read the repository on the disk."); else { st_state = 2; ksnprintf(st_msg, sizeof st_msg, "%d app(s) on the repository disk", n); }
+        return;
+    }
+    if (!net_have_nic) { st_fail("No network card. Start QEMU with -nic user,model=rtl8139"); return; }
+    if (st_busy()) { st_state = 3; return; }
+    char u[320]; url_join(lg_url, LG_INDEX, u, sizeof u);
+    http_start(u); tjob = TJ_STORE; st_stage = 0; st_state = 1;
+    kstrcpy(st_msg, "Contacting the repository...", sizeof st_msg);
+}
+static void st_install(int i) {
+    struct tpath repo; int state = 0; const struct lg_app *a = &lg_apps[i];
+    if (!lg_use_remote()) {
+        if (!lg_find_repo(&repo)) { kstrcpy(st_msg, "Repository disk not found.", sizeof st_msg); return; }
+        const char *err = lg_install(&repo, a, &state);
+        if (err) ksnprintf(st_msg, sizeof st_msg, "%s: %s", a->name, err);
+        else ksnprintf(st_msg, sizeof st_msg, "%s %s.", state == 2 ? "Already up to date:" : state ? "Updated" : "Installed", a->name);
+        return;
+    }
+    if (st_busy()) return;
+    char u[320]; url_join(lg_url, a->file, u, sizeof u);
+    http_start(u); tjob = TJ_STORE; st_stage = 1; st_dl = i;
+    ksnprintf(st_msg, sizeof st_msg, "Downloading %s...", a->name);
+}
+static void store_job_tick(void) {
+    if (http_active()) return;
+    if (st_stage == 0) {
+        tjob = TJ_NONE;
+        if (http_st == H_ERR) { ksnprintf(st_msg, sizeof st_msg, "Cannot reach the repository: %s", http_msg); st_state = 3; return; }
+        if (http_code != 200) { ksnprintf(st_msg, sizeof st_msg, "The repository answered %d.", http_code); st_state = 3; return; }
+        int n = lg_parse(http_body, http_len);
+        if (n < 0) { st_fail("The repository index is not valid."); return; }
+        st_state = 2; ksnprintf(st_msg, sizeof st_msg, "%d app(s) available", n);
+        return;
+    }
+    tjob = TJ_NONE;
+    const struct lg_app *a = &lg_apps[st_dl]; int st = 0; const char *err = 0;
+    if (http_st == H_ERR) err = http_msg;
+    else if (http_code != 200) { static char m[40]; ksnprintf(m, sizeof m, "the server answered %d", http_code); err = m; }
+    else if (http_trunc) err = "Package is too big.";
+    else err = lg_store(a, http_body, http_len, &st);
+    if (err) ksnprintf(st_msg, sizeof st_msg, "Could not install %s: %s", a->name, err);
+    else ksnprintf(st_msg, sizeof st_msg, "%s %s.", st == 2 ? "Already up to date:" : st ? "Updated" : "Installed", a->name);
+    st_dl = -1;
+}
+static void store_open(void) { st_msg[0] = 0; if (st_state != 2 && st_state != 1) st_refresh(); }
+static void store_close(void) { if (tjob == TJ_STORE) { http_cancel(); tjob = TJ_NONE; } st_dl = -1; if (st_state == 1) st_state = 0; }
 static void cmd_leactget(char **av, int ac) {
     const char *sub = ac > 1 ? av[1] : "help";
     struct tpath repo;
@@ -2618,6 +2686,7 @@ static void run_cmd(char *line) {
     }
     else if (!kstrcmp(c, "crash")) { bsod_halt("MANUALLY_INITIATED_CRASH", 0xE2, 0); }
     else if (!kstrcmp(c, "sound")) open_app(A_SOUND);
+    else if (!kstrcmp(c, "store") || !kstrcmp(c, "appstore")) open_app(A_STORE);
     else if (!kstrcmp(c, "beep")) {
         if (!au_ok) { tputs("No sound card. Start QEMU with: -audiodev dsound,id=s -device AC97,audiodev=s\n"); return; }
         int hz = ac >= 2 ? katoi(av[1]) : 880, ms = ac >= 3 ? katoi(av[2]) : 300;
@@ -3259,6 +3328,88 @@ static void sound_key(int k) {
     else if (k == K_DOWN) sound_set_vol(au_vol - 5);
     else if (k == 'm' || k == 'M') { au_mute ^= 1; settings_save(); }
     else if (k == ' ') snd_stop();
+}
+
+/* ------------------------------------------------------------------ */
+/* App Store                                                           */
+/* ------------------------------------------------------------------ */
+#define ST_TOP 50
+#define ST_ROW 46
+static int st_rows(int h) { int n = (h - ST_TOP - 30) / ST_ROW; return n < 1 ? 1 : n; }
+static void st_wrap(int x, int y, const char *t, int cols, u32 c) {          /* up to two lines */
+    char ln[64]; int n = slen(t), a = 0;
+    for (int row = 0; row < 2 && a < n; row++) {
+        int e = a + cols; if (e >= n) e = n; else { int k = e; while (k > a && t[k] != ' ') k--; if (k > a) e = k; }
+        int l = e - a; if (l > 62) l = 62; memcpy(ln, t + a, (size_t)l); ln[l] = 0;
+        draw_str(x, y + row * 11, ln, c);
+        a = e; while (t[a] == ' ') a++;
+    }
+}
+static void store_draw(int x, int y, int w, int h) {
+    rect(x, y, w, ST_TOP - 4, RGB(30, 60, 110));
+    draw_str_s(x + 12, y + 8, "App Store", C_LIGHT, 2);
+    button(x + w - 92, y + 10, 80, 22, "Refresh", 0);
+    char u[48]; kstrcpy(u, lg_use_remote() ? lg_url : "repository disk", sizeof u);
+    draw_str(x + 12, y + 32, u, RGB(180, 200, 235));
+    int rows = st_rows(h), shown = 0;
+    int lw = w - 18;
+    rect(x, y + ST_TOP - 2, lw, rows * ST_ROW + 2, C_LIGHT);
+    if (st_state == 1) draw_str(x + 14, y + ST_TOP + 14, "Loading the app list...", C_TEXT);
+    else if (st_state == 3 || st_state == 0) { draw_str(x + 14, y + ST_TOP + 14, "The app list could not be loaded.", RGB(170, 40, 0)); draw_str(x + 14, y + ST_TOP + 30, "Press Refresh to try again.", C_DARK); }
+    else if (!lg_n) draw_str(x + 14, y + ST_TOP + 14, "The repository is empty.", C_DARK);
+    if (st_state == 2) for (int r = 0; r < rows; r++) {
+        int i = st_scroll + r; if (i >= lg_n) break;
+        const struct lg_app *a = &lg_apps[i];
+        int ry = y + ST_TOP + r * ST_ROW, ins = lg_installed(a->name) >= 0, dl = tjob == TJ_STORE && st_stage == 1 && st_dl == i;
+        rect(x, ry, lw, ST_ROW - 2, i == st_sel ? RGB(225, 236, 252) : C_LIGHT); rect(x, ry + ST_ROW - 2, lw, 1, RGB(200, 200, 205));
+        rect(x + 8, ry + 6, 28, 28, ins ? RGB(70, 160, 80) : RGB(60, 110, 220)); draw_str_s(x + 17, ry + 12, a->name[0] >= 'a' && a->name[0] <= 'z' ? (char[]){(char)(a->name[0] - 32), 0} : (char[]){a->name[0], 0}, C_LIGHT, 2);
+        drawf(x + 44, ry + 5, C_BLACK, "%s", a->name); drawf(x + 44 + slen(a->name) * 8 + 8, ry + 5, C_DARK, "v%s", a->ver[0] ? a->ver : "?");
+        if (ins) draw_str(x + 44 + slen(a->name) * 8 + 8 + (slen(a->ver) + 2) * 8 + 8, ry + 5, "installed", RGB(40, 130, 50));
+        st_wrap(x + 44, ry + 18, a->desc, (lw - 214 - 44) / 8, C_DARK);
+        button(x + lw - 206, ry + 10, 62, 22, dl ? "..." : ins ? "Update" : "Install", 0);
+        if (ins) { button(x + lw - 140, ry + 10, 62, 22, "Run", 0); button(x + lw - 74, ry + 10, 62, 22, "Remove", 0); }
+        shown++;
+    }
+    /* scroll bar */
+    int sx = x + lw, sh = rows * ST_ROW;
+    rect(sx, y + ST_TOP - 2, 18, sh + 2, C_FACE); frame(sx, y + ST_TOP - 2, 18, sh + 2, C_DARK);
+    button(sx + 1, y + ST_TOP - 1, 16, 16, "^", 0); button(sx + 1, y + ST_TOP + sh - 16, 16, 16, "v", 0);
+    if (lg_n > rows) { int th = (sh - 40) * rows / lg_n, ty = y + ST_TOP + 16 + (sh - 40 - th) * st_scroll / (lg_n - rows); rect(sx + 2, ty, 14, th < 8 ? 8 : th, C_DARK); }
+    rect(x, y + h - 26, w, 26, C_FACE);
+    draw_str(x + 8, y + h - 18, st_msg[0] ? st_msg : "Apps are saved in LeactedFS. Start them with Run.", st_state == 3 ? RGB(170, 40, 0) : C_TEXT);
+}
+static void store_click(int rx, int ry) {
+    int w = CW(A_STORE), h = CH(A_STORE), rows = st_rows(h), lw = w - 18, sh = rows * ST_ROW;
+    if (inrect(rx, ry, w - 92, 10, 80, 22)) { st_refresh(); return; }
+    if (inrect(rx, ry, lw, ST_TOP - 2, 18, 18)) { if (st_scroll > 0) st_scroll--; return; }
+    if (inrect(rx, ry, lw, ST_TOP + sh - 16, 18, 18)) { if (st_scroll < lg_n - rows) st_scroll++; return; }
+    if (st_state != 2 || ry < ST_TOP || rx >= lw) return;
+    int r = (ry - ST_TOP) / ST_ROW, i = st_scroll + r;
+    if (r >= rows || i >= lg_n) return;
+    st_sel = i;
+    int ry0 = ST_TOP + r * ST_ROW, ins = lg_installed(lg_apps[i].name) >= 0;
+    if (inrect(rx, ry, lw - 206, ry0 + 10, 62, 22)) st_install(i);
+    else if (ins && inrect(rx, ry, lw - 140, ry0 + 10, 62, 22)) {
+        int f = lg_installed(lg_apps[i].name); struct fref fr; memset(&fr, 0, sizeof fr);
+        fr.kind = 1; fr.cluster = (u32)f; fr.size = fsdir[f].size; kstrcpy(fr.name, fsdir[f].name, sizeof fr.name);
+        const char *err = lapp_run_fref(&fr);
+        if (err) ksnprintf(st_msg, sizeof st_msg, "Cannot run: %s", err); else st_msg[0] = 0;
+    } else if (ins && inrect(rx, ry, lw - 74, ry0 + 10, 62, 22)) {
+        int f = lg_installed(lg_apps[i].name);
+        ksnprintf(st_msg, sizeof st_msg, fs_delete(f) < 0 ? "Disk write failed!" : "Removed %s.", lg_apps[i].name);
+    }
+}
+static void store_key(int k) {
+    int rows = st_rows(CH(A_STORE));
+    if (k == K_DOWN && st_sel < lg_n - 1) st_sel++;
+    else if (k == K_UP && st_sel > 0) st_sel--;
+    else if (k == K_PGDN) st_sel = st_sel + rows < lg_n ? st_sel + rows : lg_n - 1;
+    else if (k == K_PGUP) st_sel = st_sel > rows ? st_sel - rows : 0;
+    else if (k == 'r' || k == 'R') { st_refresh(); return; }
+    else if (k == '\n' && st_state == 2 && st_sel < lg_n) { st_install(st_sel); return; }
+    if (st_sel < st_scroll) st_scroll = st_sel;
+    if (st_sel >= st_scroll + rows) st_scroll = st_sel - rows + 1;
+    if (st_scroll < 0) st_scroll = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4222,7 +4373,7 @@ static int tj_wait_net(void) {
     return dhcp_state == 4 ? -1 : 0;
 }
 static void tjob_cancel(void) {
-    if (tjob == TJ_WGET || tjob == TJ_LGET) http_cancel();
+    if (tjob == TJ_WGET || tjob == TJ_LGET || tjob == TJ_STORE) http_cancel();
     tjob = TJ_NONE;
     tputs("^C\n");
 }
@@ -4334,6 +4485,7 @@ static void tjob_tick(void) {
         }
         break;
     case TJ_LGET: lg_job_tick(); break;
+    case TJ_STORE: store_job_tick(); break;
     case TJ_WGET:
         if (http_active()) break;
         if (http_st == H_ERR) tprintf("Failed: %s\n", http_msg);
@@ -4409,6 +4561,7 @@ static void app_init(int a) {
         plastx = -1;
     }
     else if (a == A_SETTINGS) set_msg[0] = 0;
+    else if (a == A_STORE) store_open();
     else if (a == A_TASK) tsel = -1;
     else if (a == A_CALC) calc_reset();
     else if (a == A_BROWSER) br_open();
@@ -4435,6 +4588,7 @@ static void app_draw(int a, int x, int y, int w, int h) {
     case A_HEX: hex_draw(x, y, w, h); break;
     case A_IMG: img_draw(x, y, w, h); break;
     case A_SOUND: sound_draw(x, y, w, h); break;
+    case A_STORE: store_draw(x, y, w, h); break;
     default:
         if (a >= A_EXT0) { xdraw = 1; xox = x; xoy = y; xcall(a, EV_DRAW, 0, 0, 0, 0); xdraw = 0; }
     }
@@ -4454,6 +4608,7 @@ static void app_click(int a, int rx, int ry) {
     case A_OPENWITH: ow_click(rx, ry); break;
     case A_HEX: hex_click(rx, ry); break;
     case A_SOUND: sound_click(rx, ry); break;
+    case A_STORE: store_click(rx, ry); break;
     default: if (a >= A_EXT0) xcall(a, EV_CLICK, rx, ry, 0, 1);
     }
 }
@@ -4466,6 +4621,7 @@ static void app_key(int a, int k) {
     else if (a == A_OPENWITH) ow_key(k);
     else if (a == A_HEX) hex_key(k);
     else if (a == A_SOUND) sound_key(k);
+    else if (a == A_STORE) store_key(k);
     else if (a >= A_EXT0) xcall(a, EV_KEY, 0, 0, k, 0);
 }
 
@@ -4561,7 +4717,7 @@ static int start_open;
 #define SM_W 200
 #define SM_ITEM 24
 #define SM_HEAD 30
-#define SM_N (N_PIN + 3)
+#define SM_N (N_PIN + 4)
 #define SM_H (SM_HEAD + SM_N * SM_ITEM + 6)
 
 static void theme_apply(int id) {
@@ -4637,6 +4793,10 @@ static void draw_icon(int i, int x, int y) {
         rect(x + 3, y + 11, 8, 10, RGB(90, 96, 110)); rect(x + 9, y + 7, 4, 18, RGB(90, 96, 110)); rect(x + 13, y + 4, 3, 24, RGB(120, 128, 146));
         for (int k = 1; k <= 3; k++) { int r = 4 + k * 4; for (int a = -35; a <= 35; a += 5) { int px = x + 16 + r * (100 - a * a / 14) / 100, py = y + 16 + r * a / 40; pset(px, py, RGB(60, 150, 235)); pset(px + 1, py, RGB(60, 150, 235)); } }
         break;
+    case 13:  /* app store: shopping bag */
+        rect(x + 4, y + 10, 24, 20, RGB(240, 140, 30)); rect(x + 4, y + 10, 24, 3, RGB(255, 190, 90));
+        for (int k = 0; k < 2; k++) { rect(x + 10 + k * 8, y + 3, 2, 9, RGB(110, 70, 20)); } rect(x + 10, y + 3, 10, 2, RGB(110, 70, 20));
+        fill_circle(x + 16, y + 21, 5, RGB(255, 235, 200)); break;
     case 11: fill_circle(x + 16, y + 16, 15, RGB(210, 60, 30)); fill_circle(x + 16, y + 16, 8, RGB(255, 255, 255)); fill_circle(x + 16, y + 16, 6, RGB(210, 60, 30)); rect(x + 14, y + 3, 4, 14, C_LIGHT); break;
     }
 }
@@ -4678,7 +4838,7 @@ static void draw_item_icon(int s, int x, int y) {          /* the icon of a plai
 static void draw_desk_icon(int s, int x, int y) {
     if (!is_lnk(s)) { draw_item_icon(s, x, y); return; }
     int ref, k = lnk_info(s, &ref);
-    if (k == 1) { if (ref <= 10) draw_icon(ref, x, y); else if (ref == A_SOUND) draw_icon(12, x, y); else draw_icon(7, x, y); }
+    if (k == 1) { if (ref <= 10) draw_icon(ref, x, y); else if (ref == A_SOUND) draw_icon(12, x, y); else if (ref == A_STORE) draw_icon(13, x, y); else draw_icon(7, x, y); }
     else if (k == 2) draw_item_icon(ref, x, y);
     else { draw_page_icon(x, y, RGB(210, 50, 40)); line(x + 8, y + 12, x + 24, y + 28, RGB(210, 50, 40)); line(x + 24, y + 12, x + 8, y + 28, RGB(210, 50, 40)); }
     rect(x, y + 20, 12, 12, C_LIGHT); frame(x, y + 20, 12, 12, C_DARK);       /* the little arrow of a shortcut */
@@ -4795,7 +4955,7 @@ static void on_rpress(int x, int y) {
     ctx_on = 0;
     if (start_open && inrect(x, y, sm_x, sm_y + SM_HEAD, SM_W, SM_N * SM_ITEM)) {
         int i = (y - sm_y - SM_HEAD) / SM_ITEM;
-        if (i <= N_PIN) { static const int acts[1] = { CA_TODESK }; ctx_show(x, y, acts, 1, i == N_PIN ? A_SOUND : i); }
+        if (i <= N_PIN + 1) { static const int acts[1] = { CA_TODESK }; ctx_show(x, y, acts, 1, i == N_PIN ? A_SOUND : i == N_PIN + 1 ? A_STORE : i); }
         return;
     }
     start_open = 0;
@@ -4982,12 +5142,13 @@ static void draw_startmenu(void) {
                                     RGB(40, 100, 220), RGB(80, 160, 80), RGB(140, 146, 160), RGB(60, 170, 70), RGB(90, 100, 120), RGB(40, 110, 220) };
     for (int i = 0; i < SM_N; i++) {
         int iy = sm_y + SM_HEAD + i * SM_ITEM;
-        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "Restart" : "Shut Down";
-        if (i == N_PIN + 1) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
+        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "Restart" : "Shut Down";
+        if (i == N_PIN + 2) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
         int hot = inrect(mx, my, sm_x, iy, SM_W, SM_ITEM);
         if (hot) rect(sm_x + 2, iy, SM_W - 4, SM_ITEM, th->menu_hl);
         if (i < N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, bc[i]); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         else if (i == N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, RGB(150, 70, 200)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
+        else if (i == N_PIN + 1) { rect(sm_x + 10, iy + 7, 10, 10, RGB(240, 140, 30)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         draw_str(sm_x + 34, iy + 8, t, hot ? th->menu_hl_fg : th->menu_fg);
     }
 }
@@ -5010,7 +5171,8 @@ static int drag_app = -1, drag_dx, drag_dy, press_app = -1;
 static void start_item(int i) {
     if (i < N_PIN) open_app(i);
     else if (i == N_PIN) open_app(A_SOUND);
-    else if (i == N_PIN + 1) reboot_now();
+    else if (i == N_PIN + 1) open_app(A_STORE);
+    else if (i == N_PIN + 2) reboot_now();
     else power_off();
 }
 static void toggle_app(int a) {

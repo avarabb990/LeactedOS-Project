@@ -147,3 +147,8 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * The Browser window grows to fill the screen, LeactedCmd uses the whole screen (up to 158 columns), and DOOM picks the biggest 4:3 window that fits (up to 1024x768).
 * Apps: new API calls `screen_size` and `set_size`; app windows may now be up to 1274x960.
 * Memory: the screen buffers are sized for 1280x1024, so the kernel uses about 62 MB of RAM (`-m 128` or more).
+
+## v25: App Store
+* **Start menu > App Store** (or `store` in the Terminal): a window that lists the apps of the repository (the `repo/` folder of this project on GitHub by default, the same one `leact-get` uses) with name, version and description. Each app has an **Install** button (**Update** if it is already installed), **Run** and **Remove**. **Refresh** reloads the list. Up/Down, PgUp/PgDn, Enter (install) and R (refresh) work too.
+* Needs a network card (`-nic user,model=rtl8139`). If a repository disk is attached (see `leact-get repo`), the Store lists that instead. Installed apps are saved in LeactedFS as `NAME.LAPP`; the choice of repository is shared with `leact-get repo URL`.
+* To publish your own app: build it (`make -C sdk`), copy the `.lapp` into `repo/pkg/`, add a line to `repo/leact-repo.txt` (`name|pkg/file.lapp|version|description`, or run `python3 tools/mkrepo.py`) and push. Apps over 128 KB (such as DOOM) do not fit in LeactedFS, so they are not in the Store.
