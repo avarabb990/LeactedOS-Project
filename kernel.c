@@ -13,6 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
+#define OS_VERSION  "v26"        /* every release has a number and a codename */
+#define OS_CODENAME "Mousey"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;
@@ -638,19 +640,28 @@ static void kbd_scancode(u8 sc) {
     kq_push((u8)c);
 }
 
-static int mx = 320, my = 240, mbtn;
-static u8 mpkt[3]; static int mcyc;
+static int mx = 320, my = 240, mbtn;                /* mbtn: bit 0 left, bit 1 right, bit 2 middle */
+static u8 mpkt[4]; static int mcyc, msize = 3;      /* msize 4 = the mouse has a wheel (IntelliMouse) */
+static int mrel_x, mrel_y, mrel_w;                  /* motion and wheel since the capturing app last asked (API 3) */
+static int mcap_want = -1;                          /* window (A_EXT0 + slot) of the app that asked to capture the mouse */
+static int mcap_off;                                /* the user pressed Ctrl+Alt: capture is paused until they click the window */
+static u32 mcap_hint; static int mcap_msg, mcap_prev;   /* the little "mouse captured / released" notice */
+static int mouse_captured(void);
 
+static int mclamp(int v) { return v > 100000 ? 100000 : v < -100000 ? -100000 : v; }
 static void mouse_byte(u8 b) {
     if (mcyc == 0 && !(b & 8)) return;           /* out of sync: wait for a flags byte */
     mpkt[mcyc++] = b;
-    if (mcyc < 3) return;
+    if (mcyc < msize) return;
     mcyc = 0;
-    mbtn = mpkt[0] & 3;
+    mbtn = mpkt[0] & 7;
     if (mpkt[0] & 0xC0) return;                  /* overflow: ignore the motion */
     int dx = mpkt[1], dy = mpkt[2];
     if (mpkt[0] & 0x10) dx -= 256;
     if (mpkt[0] & 0x20) dy -= 256;
+    if (msize == 4) { int z = mpkt[3] & 15; if (z & 8) z -= 16; mrel_w = mclamp(mrel_w - z); }   /* wheel up = positive */
+    mrel_x = mclamp(mrel_x + dx); mrel_y = mclamp(mrel_y - dy);
+    if (mouse_captured()) return;                /* a game has the mouse: the arrow stays where it is */
     mx += dx; my -= dy;
     if (mx < 0) mx = 0;
     if (mx > W - 1) mx = W - 1;
@@ -689,6 +700,11 @@ static void ps2_init(void) {
     ps2_wait_in(); outb(0x64, 0x60);
     ps2_wait_in(); outb(0x60, cfg);
     ps2_mouse_cmd(0xF6);                         /* defaults */
+    ps2_mouse_cmd(0xF3); ps2_mouse_cmd(200);     /* the magic sample-rate sequence 200,100,80 switches on the wheel */
+    ps2_mouse_cmd(0xF3); ps2_mouse_cmd(100);
+    ps2_mouse_cmd(0xF3); ps2_mouse_cmd(80);
+    ps2_mouse_cmd(0xF2);                         /* what are you? (3 = mouse with wheel) */
+    { int id = ps2_wait_out() ? inb(0x60) : 0; if (id == 3) msize = 4; }
     ps2_mouse_cmd(0xF4);                         /* streaming on */
     while (inb(0x64) & 1) inb(0x60);
 #endif
@@ -1100,7 +1116,7 @@ static int fs_move(int i, int parent, const char *name) {
 /* 0 = ok, 1 = ok RAM only, -1 = error */
 static void fs_defaults(void) {
     static const char readme[] =
-        "Welcome to LeactedOS XP Edition!\n"
+        "Welcome to LeactedOS " OS_VERSION " \"" OS_CODENAME "\"!\n"
         "Open Terminal and type help.\n"
         "Files live in RAM until you install\n"
         "a disk with the Installer.\n";
@@ -1401,6 +1417,13 @@ static int top_app(void) {
     for (int i = nz - 1; i >= 0; i--) if (!wins[zo[i]].min) return zo[i];
     return -1;
 }
+static int desk_focus;
+/* true while an app has captured the mouse: it is the top window, nothing else owns the keyboard and the user has not pressed Ctrl+Alt */
+static int mouse_captured(void) {
+    if (mcap_want < A_EXT0 || mcap_off) return 0;
+    if (!wins[mcap_want].open || wins[mcap_want].min) return 0;
+    return top_app() == mcap_want && !desk_focus;
+}
 static void z_remove(int a) {
     int j = 0;
     for (int i = 0; i < nz; i++) if (zo[i] != a) zo[j++] = zo[i];
@@ -1423,6 +1446,7 @@ static void close_app(int a) {
     if (a == A_STORE && wins[a].open) store_close();
     if (a == A_BROWSER && br_wait) { http_cancel(); br_wait = 0; }
     if (a >= A_EXT0 && wins[a].open) xapp_on_close(a);
+    if (a == mcap_want) { mcap_want = -1; mcap_off = 0; mrel_x = mrel_y = mrel_w = 0; }   /* the mouse goes back to the desktop */
     wins[a].open = 0; wins[a].min = 0; z_remove(a);
 }
 
@@ -1570,6 +1594,20 @@ static void x_set_size(int w, int h) {                  /* resize this app's win
     if (wn_->y < area_y0) wn_->y = area_y0;
 }
 static int x_key_held(int code) { return code >= 0 && code < 256 && kheld[code]; }
+/* API 3: mouse capture. While captured the arrow is hidden and frozen, clicks no longer reach the desktop and the app
+ * reads relative motion itself. The user can always take the mouse back with Ctrl+Alt (clicking the window gives it again). */
+static void x_mouse_capture(int on) {
+    if (xcur < 0) return;
+    if (on) { if (mcap_want != A_EXT0 + xcur) { mrel_x = mrel_y = mrel_w = 0; } mcap_want = A_EXT0 + xcur; }
+    else if (mcap_want == A_EXT0 + xcur) { mcap_want = -1; mcap_off = 0; }
+}
+static void x_mouse_rel(int *dx, int *dy) {
+    if (dx) *dx = mrel_x;
+    if (dy) *dy = mrel_y;
+    mrel_x = mrel_y = 0;
+}
+static int x_mouse_buttons(void) { return mbtn & 7; }
+static int x_mouse_wheel(void) { int w = mrel_w; mrel_w = 0; return w; }
 static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + XC(x), xoy + XC(y), dw, dh, src, sw, sh); }
 static struct leact_api xapi = {
     .size = sizeof(struct leact_api), .version = LAPP_API_VERSION,
@@ -1578,6 +1616,7 @@ static struct leact_api xapi = {
     .ticks = x_ticks, .rand = x_rand, .beep = x_beep, .set_title = x_set_title, .close = x_close, .log = x_log,
     .file_read = x_file_read, .file_write = x_file_write, .file_delete = x_file_delete, .file_name = x_file_name,
     .key_held = x_key_held, .blit_scaled = x_blit_scaled, .screen_size = x_screen, .set_size = x_set_size,
+    .mouse_capture = x_mouse_capture, .mouse_rel = x_mouse_rel, .mouse_buttons = x_mouse_buttons, .mouse_wheel = x_mouse_wheel,
     .bigfile_open = x_bigfile_open, .bigfile_size = x_bigfile_size, .bigfile_read = x_bigfile_read, .bigfile_close = x_bigfile_close,
 };
 
@@ -2649,7 +2688,7 @@ static void run_cmd(char *line) {
     if (!kstrcmp(c, "help") || !kstrcmp(c, "?")) cmd_help();
     else if (!kstrcmp(c, "clear") || !kstrcmp(c, "cls")) tclear();
     else if (!kstrcmp(c, "about") || !kstrcmp(c, "ver")) {
-        tputs("LeactedOS XP Edition 3.0 (640x480)\nFrom-scratch hobby OS, rebuilt & upgraded.\n");
+        tprintf("LeactedOS %s \"%s\" (%dx%d)\nFrom-scratch hobby OS, rebuilt & upgraded.\n", OS_VERSION, OS_CODENAME, W, H);
     }
     else if (!kstrcmp(c, "echo")) {
         char *t = copy + 4; while (*t == ' ') t++;
@@ -3887,11 +3926,11 @@ static void files_key(int k) {
 static int inst_state;      /* IS_IDLE, IS_CONFIRM, IS_OK, IS_FAIL, IS_RUN */
 static void about_draw(int x, int y, int w, int h) {
     blit_argb(x + (w - logo96_W) / 2, y + 4, logo96_W, logo96_H, logo96);
-    draw_str_c(x + w / 2, y + 106, "XP Edition 3.0", RGB(0, 70, 190));
+    draw_str_c(x + w / 2, y + 106, OS_VERSION " \"" OS_CODENAME "\"", RGB(0, 70, 190));
     draw_str_c(x + w / 2, y + 118, "From-scratch hobby OS", C_DARK);
     rect(x + 10, y + 132, w - 20, 1, C_DARK);
     u32 s = ticks / 100;
-    drawf(x + 14, y + 142, C_TEXT, "Display : 640x480, 32-bit color");
+    drawf(x + 14, y + 142, C_TEXT, "Display : %dx%d, 32-bit color", W, H);
     if (mem_kb) drawf(x + 14, y + 156, C_TEXT, "Memory  : %u MB", mem_kb / 1024);
     else drawf(x + 14, y + 156, C_TEXT, "Memory  : unknown");
     if (n_drives()) drawf(x + 14, y + 170, C_TEXT, "Disk    : %d drive(s)", n_drives());
@@ -5160,6 +5199,7 @@ static const char *cur_shape[16] = {
     "X.......X  ", "X....XXXXX ", "X..X..X    ", "X.X X..X   ", "XX  X..X   ", "X    X..X  ", "     X..X  ", "      XX   ",
 };
 static void draw_cursor(void) {
+    if (mouse_captured()) return;                /* a game has the mouse */
     for (int j = 0; j < 16; j++) for (int i = 0; cur_shape[j][i]; i++) {
         char c = cur_shape[j][i];
         if (c == 'X') pset(mx + i, my + j, C_BLACK); else if (c == '.') pset(mx + i, my + j, C_LIGHT);
@@ -5600,6 +5640,12 @@ static void os_draw(void) {
     draw_bar();
     if (start_open) draw_startmenu();
     ctx_draw();
+    if ((i32)(mcap_hint - ticks) > 0) {          /* a few seconds of explanation when the mouse is taken or given back */
+        const char *m = mcap_msg ? "Mouse captured - press Ctrl+Alt to get it back" : "Mouse released - click the window to capture it again";
+        int tw = (int)strlen(m) * 8 + 16, tx = (W - tw) / 2;
+        rect(tx, area_y0 + 6, tw, 18, RGB(255, 255, 225)); frame(tx, area_y0 + 6, tw, 18, C_BLACK);
+        draw_str(tx + 8, area_y0 + 11, m, C_BLACK);
+    }
     draw_cursor();
     xapp_reap();
 }
@@ -5629,6 +5675,21 @@ static void os_events(void) {
         for (int i = nz - 1; i >= 0; i--) { int a = zo[i]; struct win *w = &wins[a]; if (!w->min && inrect(mx, my, w->x, w->y, w->w, w->h)) { over = a; break; } }
         br_hover(over == A_BROWSER ? mx - CX(A_BROWSER) : -1, over == A_BROWSER ? my - CY(A_BROWSER) : -1);
     }
+    /* mouse captured by an app (API 3): it polls the motion and buttons itself */
+    if (mcap_want >= A_EXT0 && !wins[mcap_want].open) { mcap_want = -1; mcap_off = 0; }
+    if (mcap_want >= A_EXT0 && !mcap_off && (kheld[0x1D] || kheld[0x9D]) && (kheld[0x38] || kheld[0xB8])) { mcap_off = 1; mcap_hint = ticks + 250; mcap_msg = 0; }
+    if (mouse_captured()) {
+        if (!mcap_prev) { mcap_hint = ticks + 250; mcap_msg = 1; }
+        mcap_prev = 1;
+        if (press_app >= 0 || drag_app >= 0) on_release();
+        prev_btn = mbtn & 1; prev_rbtn = (mbtn & 2) != 0;
+        return;
+    }
+    mcap_prev = 0;
+    if ((mbtn & 1) && !prev_btn && mcap_off && mcap_want >= A_EXT0) {           /* click inside the window: take the mouse back */
+        struct win *cw = &wins[mcap_want];
+        if (cw->open && !cw->min && inrect(mx, my, cw->x, cw->y, cw->w, cw->h)) mcap_off = 0;
+    }
     int right = (mbtn & 2) != 0;
     if (right && !prev_rbtn) on_rpress(mx, my);
     prev_rbtn = right;
@@ -5643,7 +5704,7 @@ static void splash(int pct, const char *msg) {
     clip_reset();
     rect(0, 0, W, H, RGB(255, 255, 255));
     blit_argb((W - logo192_W) / 2, 60, logo192_W, logo192_H, logo192);
-    draw_str_c(W / 2, 276, "Starting LeactedOS...", RGB(70, 70, 70));
+    draw_str_c(W / 2, 276, "Starting LeactedOS " OS_VERSION " \"" OS_CODENAME "\"...", RGB(70, 70, 70));
     int bx = (W - 240) / 2;
     rect(bx, 300, 240, 12, RGB(230, 230, 230)); frame(bx, 300, 240, 12, RGB(120, 120, 120));
     rect(bx + 2, 302, 236 * pct / 100, 8, RGB(210, 30, 30));

@@ -3,7 +3,7 @@ LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable 
 
 ## Run it make sure to run it in the releases folder
 ```
-qemu-system-i386 -cdrom leacteos-v13.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
+qemu-system-i386 -cdrom leacteos-v26-mousey.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
 ```
 Add `-drive file=disk.img,format=raw,if=ide` (up to four drives, shown as C: to F:) to give the File Manager something to browse. `-nic user,model=rtl8139` gives the OS a network card (the Realtek RTL8139 is the only one supported) for the Browser, `wget`, `ping` and `leact-get`.
 
@@ -19,6 +19,9 @@ Apps available right now:
 | `game2048` | 2048 sliding tile puzzle (installs as "2048") |
 | `pong` | Pong against the computer, first to 7 |
 | `stopwatch` | Stopwatch with laps and a countdown timer |
+| `mousemaze` | Ray-cast maze with mouse look (needs v26 or newer) |
+| `cube3d`, `maze3d` | Spinning cube and a ray-cast maze (made by Grok) |
+| `crashtest` | Stress test that tries to break the OS; can freeze it on purpose |
 | `snake`, `doodle`, `hello` | Snake, a drawing pad, and the SDK demo |
 
 To add your own app: write it in `sdk/apps/`, run `make -C sdk`, then `python3 tools/mkrepo.py --dir repo sdk/out/*.lapp` and push.
@@ -152,3 +155,14 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 * **Start menu > App Store** (or `store` in the Terminal): a window that lists the apps of the repository (the `repo/` folder of this project on GitHub by default, the same one `leact-get` uses) with name, version and description. Each app has an **Install** button (**Update** if it is already installed), **Run** and **Remove**. **Refresh** reloads the list. Up/Down, PgUp/PgDn, Enter (install) and R (refresh) work too.
 * Needs a network card (`-nic user,model=rtl8139`). If a repository disk is attached (see `leact-get repo`), the Store lists that instead. Installed apps are saved in LeactedFS as `NAME.LAPP`; the choice of repository is shared with `leact-get repo URL`.
 * To publish your own app: build it (`make -C sdk`), copy the `.lapp` into `repo/pkg/`, add a line to `repo/leact-repo.txt` (`name|pkg/file.lapp|version|description`, or run `python3 tools/mkrepo.py`) and push. Apps over 128 KB (such as DOOM) do not fit in LeactedFS, so they are not in the Store.
+
+## v26 "Mousey": mouse capture for games
+From v26 every release has a **codename** next to its number: v26 is **"Mousey"** (shown in the boot splash, `about`, the About window and the first-boot README).
+* **Mouse capture (LAPP API 3).** An app can ask for the mouse with `mouse_capture(1)`: the arrow is hidden and frozen, clicks no longer reach the desktop, and the app reads motion itself with `mouse_rel(&dx, &dy)` (raw counts, right/down positive), `mouse_buttons()` (bit 0 left, 1 right, 2 middle) and `mouse_wheel()` (notches, up positive). Games should ask after a click, not at start-up.
+* **You are never trapped:** **Ctrl+Alt** gives the mouse back at any time (a short notice appears), and clicking the window captures it again. It is also released when the app closes, is minimised, or another window comes to the front. In QEMU, Ctrl+Alt+G frees QEMU's own grab as usual.
+* **Wheel mice.** The PS/2 driver now switches on the wheel (IntelliMouse) when the mouse has one; QEMU's mouse does.
+* **Mousey Maze** (`sdk/apps/mousemaze.c`, in the App Store as `mousemaze`): a ray-cast first-person maze. Click the window, look around with the mouse, move with W A S D or the arrows (Shift runs), the wheel zooms, Esc gives the mouse back. It is the sample for the new API.
+* **DOOM** has mouse look: click the window, turn with the mouse, left button fires, right button is "use". It still runs on v25 (without the mouse).
+* Apps that only use API 1 or 2 are unchanged. An app that needs the new calls is built with `mkapp.py --api 3` and refuses to start on an older LeactedOS.
+* Tests: `host_test.c` covers wheel packets, capture, Ctrl+Alt and window changes; `tests/run32.c` runs Mousey Maze and DOOM with a pretend mouse.
+* Release files: `releases/leacteos-v26-mousey.bin` and `.iso`.

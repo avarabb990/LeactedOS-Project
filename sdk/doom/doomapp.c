@@ -6,6 +6,7 @@
 #include "../leact.h"
 #include "src/doomgeneric.h"
 #include "src/doomkeys.h"
+#include "src/d_event.h"
 
 extern const struct leact_api *lc_api;
 extern void *lc_jb[5];
@@ -57,6 +58,27 @@ int DG_GetKey(int *pressed, unsigned char *key) {
 }
 void DG_SetWindowTitle(const char *title) { (void)title; }
 
+/* ---- mouse (API 3, LeactedOS v26 "Mousey"): click the window to capture it; the left button fires, the right button is "use",
+ * moving left/right turns. Up/down is ignored (DOOM would walk forward and back with it). Ctrl+Alt gives the mouse back. ---- */
+static int mcap, mleft, mright, hint_ticks;
+static int have_mouse(void) { return lc_api->version >= 3 && lc_api->size >= sizeof(struct leact_api); }
+static void poll_mouse(void) {
+    if (!have_mouse()) return;
+    int dx = 0, dy = 0;
+    lc_api->mouse_rel(&dx, &dy);
+    int b = lc_api->mouse_buttons();
+    if (!mcap) return;
+    if (dx > 1000) dx = 1000;
+    if (dx < -1000) dx = -1000;
+    int left = b & 1, right = (b & 2) != 0;
+    if (dx || left != mleft) {
+        event_t e; e.type = ev_mouse; e.data1 = left; e.data2 = dx * 2; e.data3 = 0; e.data4 = 0;
+        D_PostEvent(&e);
+        mleft = left;
+    }
+    if (right != mright) { mright = right; kpush(right, ' '); }
+}
+
 static const char *const wads[] = { "doom.wad", "doom1.wad", "doom2.wad", "plutonia.wad", "tnt.wad", "freedoom1.wad", "freedoom2.wad", "freedm.wad", "chex.wad", 0 };
 static char *argv_[6]; static char wadname[24];
 
@@ -101,17 +123,23 @@ LAPP_MAIN {
         started = 1;
         return 0; }
     case EV_TICK:
-        if (running) { poll_keys(); call_game(0); }
+        if (running) { poll_keys(); poll_mouse(); call_game(0); if (hint_ticks < 400) hint_ticks++; }
+        return 0;
+    case EV_CLICK:
+        if (running && have_mouse()) { api->mouse_capture(1); mcap = 1; }
         return 0;
     case EV_DRAW:
-        if (running && DG_ScreenBuffer) { api->blit_scaled(0, 0, ev->w, ev->h, DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY); }
+        if (running && DG_ScreenBuffer) {
+            api->blit_scaled(0, 0, ev->w, ev->h, DG_ScreenBuffer, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
+            if (have_mouse() && !mcap && hint_ticks < 400) api->text(8, ev->h - 14, "Click the window for mouse look (Ctrl+Alt gives the mouse back)", 0xFFFF40);
+        }
         else {
             api->rect(0, 0, ev->w, ev->h, 0x000000);
             api->text(16, 16, "DOOM", 0xFF3030);
             draw_text_wrapped(16, 40, failed ? status : "Starting...", 0xFFFFFF);
         }
         return 0;
-    case EV_CLOSE: return 0;
+    case EV_CLOSE: if (have_mouse()) api->mouse_capture(0); return 0;
     }
     return 0;
 }

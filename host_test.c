@@ -716,6 +716,44 @@ int main(void) {
       kbd_scancode(0xE0); kbd_scancode(0x48); assert(xapi.key_held(0x80 | 0x48) == 1 && xapi.key_held(0x48) == 0); kbd_scancode(0xE0); kbd_scancode(0xC8); assert(xapi.key_held(0x80 | 0x48) == 0);
       while (kq_pop()) {}
       free(game); free(d1); free(fakedisk[3]); fakedisk[3] = keep; fakesect[3] = keeps; drv[3].sectors = keeps; drive_probe(3); }
+    { /* mouse (API 3, v26 "Mousey"): wheel packets, relative motion, capture, Ctrl+Alt */
+      while (kq_pop()) {}
+      xcur = -1; xapi.mouse_capture(1); assert(mcap_want == -1);                 /* outside an app call: ignored */
+      xapi.mouse_rel(0, 0); xapi.mouse_buttons(); xapi.mouse_wheel();
+      assert(!lapp_start(hello, hn, "HELLO.LAPP", hello_main));
+      int a = top_app(); assert(a >= A_EXT0 && wins[a].open); xcur = a - A_EXT0;
+      msize = 4; mcyc = 0; mrel_x = mrel_y = mrel_w = 0;
+      mouse_byte(0x08); mouse_byte(5); mouse_byte(3); mouse_byte(0x01);          /* right 5, up 3, wheel byte +1 = scrolled down */
+      { int dx = 99, dy = 99; xapi.mouse_rel(&dx, &dy); assert(dx == 5 && dy == -3); xapi.mouse_rel(&dx, &dy); assert(dx == 0 && dy == 0); }
+      assert(xapi.mouse_wheel() == -1 && xapi.mouse_wheel() == 0);
+      mouse_byte(0x0F); mouse_byte(0); mouse_byte(0); mouse_byte(0x0F);          /* left+right+middle held, wheel -1 = scrolled up */
+      assert(xapi.mouse_buttons() == 7 && xapi.mouse_wheel() == 1);
+      mouse_byte(0x08); mouse_byte(0); mouse_byte(0); mouse_byte(0); assert(xapi.mouse_buttons() == 0);
+      for (int i = 0; i < 2000; i++) { mouse_byte(0x08); mouse_byte(127); mouse_byte(127); mouse_byte(0); }
+      { int dx, dy; xapi.mouse_rel(&dx, &dy); assert(dx == 100000 && dy == -100000); }       /* piles up, but stays bounded */
+      mx = 200; my = 200;
+      int sx = mx, sy = my;
+      assert(!mouse_captured());
+      xapi.mouse_capture(1); assert(mcap_want == a && mouse_captured());
+      mouse_byte(0x08); mouse_byte(20); mouse_byte(10); mouse_byte(0);
+      assert(mx == sx && my == sy);                                               /* the arrow stays where it is */
+      { int dx, dy; xapi.mouse_rel(&dx, &dy); assert(dx == 20 && dy == -10); }
+      mx = wins[a].x + 40; my = wins[a].y + 8; mbtn = 1; os_events();           /* a press on the title bar must not start a drag */
+      assert(drag_app < 0 && mcap_want == a && mouse_captured());
+      mbtn = 0; os_events(); frame_out("t70_mouse_captured.ppm");
+      kbd_scancode(0x1D); kbd_scancode(0x38); os_events();                      /* Ctrl+Alt takes the mouse back */
+      assert(!mouse_captured() && mcap_off && mcap_want == a); frame_out("t71_mouse_released.ppm");
+      kbd_scancode(0x9D); kbd_scancode(0xB8); os_events(); assert(!mouse_captured());
+      mx = 200; my = 200; mouse_byte(0x08); mouse_byte(7); mouse_byte(0); mouse_byte(0);
+      assert(mx == 207);                                                          /* the arrow moves again */
+      mx = wins[a].x + 50; my = wins[a].y + 60; mbtn = 1; os_events(); mbtn = 0; os_events();
+      assert(!mcap_off && mouse_captured());                                      /* clicking the window captures again */
+      assert(!lapp_start(hello, hn, "HELLO.LAPP", hello_main) && top_app() != a); /* another window on top: the arrow is free */
+      assert(!mouse_captured());
+      close_app(top_app()); assert(top_app() == a && mouse_captured());
+      xapi.mouse_capture(0); assert(mcap_want == -1 && !mouse_captured());
+      xapi.mouse_capture(1); close_app(a); assert(mcap_want == -1 && !mouse_captured());   /* closing gives the mouse back */
+      xcur = -1; msize = 3; mcyc = 0; mrel_x = mrel_y = mrel_w = 0; mx = 320; my = 240; mbtn = 0; os_events(); while (kq_pop()) {} }
     assert(xapi.size == sizeof(struct leact_api) && xapi.version == LAPP_API_VERSION);
     { u32 a = xapi.rand(), b = xapi.rand(); assert(a != b); }
 

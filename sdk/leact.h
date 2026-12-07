@@ -15,7 +15,7 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  2
+#define LAPP_API_VERSION  3
 #define LAPP_HDR_SIZE     64
 #define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
@@ -119,6 +119,16 @@ struct leact_api {
     void     (*bigfile_close)(int h);
     void     (*screen_size)(int *w, int *h);       /* size of the whole screen (640x480 up to 1280x1024) */
     void     (*set_size)(int w, int h);            /* resize this app's window contents (clamped to the desktop) */
+
+    /* ---- API version 3 (apps that use these set api_min = 3): mouse capture for games ---- */
+    /* mouse_capture(1): hide the arrow and keep it still while this window is on top; mouse_capture(0) gives it back.
+     * Ask for it after a click (like a game would), never at start-up. The user can always press Ctrl+Alt to take the
+     * mouse back; clicking the window captures it again. While captured, clicks no longer reach the desktop. */
+    void (*mouse_capture)(int on);
+    /* motion since the last call: dx > 0 right, dy > 0 down (raw mouse counts, not pixels). Works even when not captured. */
+    void (*mouse_rel)(int *dx, int *dy);
+    int  (*mouse_buttons)(void);       /* bit 0 left, bit 1 right, bit 2 middle: held right now */
+    int  (*mouse_wheel)(void);         /* notches since the last call, > 0 = scrolled up (needs a wheel mouse) */
 };
 
 /* Every app defines exactly one entry point with this macro. */

@@ -2,7 +2,7 @@
 CC      = gcc
 CFLAGS  = -m32 -std=gnu11 -Os -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
           -fno-builtin -fno-asynchronous-unwind-tables -fcf-protection=none -mno-sse -mno-mmx -nostdlib
-APPS    = hello snake doodle minesweeper tetris game2048 pong stopwatch
+APPS    = hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze
 OUT     = out
 
 NAME_hello  = Hello
@@ -21,6 +21,9 @@ NAME_pong = Pong
 SIZE_pong = 400x280
 NAME_stopwatch = Stopwatch
 SIZE_stopwatch = 280x270
+NAME_mousemaze = Mousey Maze
+SIZE_mousemaze = 512x320
+API_mousemaze = 3
 
 
 
@@ -40,7 +43,7 @@ $(OUT)/%.elf: $(OUT)/%.o $(OUT)/leact_rt.o app.ld
 	ld -m elf_i386 --no-warn-rwx-segments -nostdlib -q -T app.ld $(OUT)/$*.o $(OUT)/leact_rt.o -o $@
 
 $(OUT)/%.lapp: $(OUT)/%.elf ../tools/mkapp.py
-	python3 ../tools/mkapp.py $< -o $@ --name "$(NAME_$*)" --size $(SIZE_$*)
+	python3 ../tools/mkapp.py $< -o $@ --name "$(NAME_$*)" --size $(SIZE_$*) $(if $(API_$*),--api $(API_$*))
 
 clean:
 	rm -rf $(OUT)

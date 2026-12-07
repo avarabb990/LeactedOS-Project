@@ -7,6 +7,7 @@ game2048|pkg/game2048.lapp|1.0|2048 sliding tile puzzle
 hello|pkg/hello.lapp|1.0|Hello demo app
 maze3d|pkg/maze3d.lapp|1.0|First-person 3D maze demo
 minesweeper|pkg/minesweeper.lapp|1.0|Minesweeper 9x9 with flags, chording and best time
+mousemaze|pkg/mousemaze.lapp|1.0|First-person maze with mouse look (needs LeactedOS v26)
 pong|pkg/pong.lapp|1.0|Pong against the computer, first to 7
 snake|pkg/snake.lapp|1.0|Classic snake game
 stopwatch|pkg/stopwatch.lapp|1.0|Stopwatch with laps and a countdown timer

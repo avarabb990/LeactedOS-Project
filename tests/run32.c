@@ -109,6 +109,12 @@ static int scr_w = 1024, scr_h = 768;
 static void a_screen_size(int *w, int *h) { *w = scr_w; *h = scr_h; }
 static void a_set_size(int w, int h) { ow = w; oh = h; }
 
+static int mc_cap, mc_rx, mc_ry, mc_btn, mc_wheel;      /* the harness plays the mouse */
+static void a_mouse_capture(int on) { mc_cap = on ? 1 : 0; }
+static void a_mouse_rel(int *dx, int *dy) { if (dx) *dx = mc_rx; if (dy) *dy = mc_ry; mc_rx = mc_ry = 0; }
+static int a_mouse_buttons(void) { return mc_btn; }
+static int a_mouse_wheel(void) { int w = mc_wheel; mc_wheel = 0; return w; }
+
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
     a_rect, a_frame, a_line, a_circle, a_pixel, a_text, a_text_scaled, a_button, a_blit,
@@ -116,6 +122,7 @@ static struct leact_api api = {
     a_file_read, a_file_write, a_file_delete, a_file_name,
     0xD4D0C8, 0x000000, 0xFFFFFF, 0x716F64,
     a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close, a_screen_size, a_set_size,
+    a_mouse_capture, a_mouse_rel, a_mouse_buttons, a_mouse_wheel,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
@@ -348,6 +355,15 @@ static int scenario_big(const char *shots) {
     held[0x1D] = 1; tick_n(4); held[0x1D] = 0; tick_n(20);       /* fire */
     redraw(); if (shots) shot(shots, 2);
     CHECK(!closed);
+    if (api.version >= 3) {                                      /* mouse look (API 3): click, then turn with the mouse, fire with the left button */
+        redraw(); uint32_t before = hash_canvas();
+        send(EV_CLICK, 100, 100, 0); send(EV_RELEASE, 0, 0, 0); CHECK(mc_cap == 1);
+        for (int k = 0; k < 30; k++) { mc_rx = 25; tick_n(2); }
+        mc_btn = 1; tick_n(8); mc_btn = 0; mc_wheel = 3; mc_rx = 2000000000; tick_n(4); tick_n(10);   /* a hostile jump must not hang or crash */
+        redraw(); CHECK(hash_canvas() != before);
+        CHECK(!closed && mc_cap == 1);
+        send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);
+    }
     return 0;
 }
 static const char *big_shots;
@@ -385,6 +401,30 @@ static uint32_t scenario_crashtest(void) {
     send(EV_CLOSE, 0, 0, 0);
     return hash_canvas();
 }
+static uint32_t scenario_mousemaze(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Click the window"));
+    uint32_t h0 = hash_canvas();
+    mc_rx = 300; mc_ry = 40; send(EV_TICK, 0, 0, 0); redraw();
+    CHECK(hash_canvas() == h0);                                   /* not captured yet: the mouse does nothing */
+    send(EV_CLICK, 100, 100, 0); send(EV_RELEASE, 0, 0, 0);
+    CHECK(mc_cap == 1);                                           /* the click captures the mouse */
+    mc_rx = 0; mc_ry = 0; redraw(); CHECK(has("Mouse look ON"));
+    mc_rx = 120; mc_ry = 0; send(EV_TICK, 0, 0, 0); redraw(); uint32_t h1 = hash_canvas();
+    CHECK(h1 != h0);                                              /* turning with the mouse changes the view */
+    mc_rx = -120; send(EV_TICK, 0, 0, 0); redraw(); CHECK(hash_canvas() != h1);
+    mc_ry = -30; send(EV_TICK, 0, 0, 0); redraw(); uint32_t h2 = hash_canvas();   /* look up */
+    mc_ry = 60; send(EV_TICK, 0, 0, 0); redraw(); CHECK(hash_canvas() != h2);     /* look down */
+    mc_wheel = 3; send(EV_TICK, 0, 0, 0); redraw(); CHECK(has("FOV"));            /* wheel zoom */
+    mc_rx = 2000000000; mc_ry = -2000000000; mc_wheel = 2000000000; send(EV_TICK, 0, 0, 0); redraw();   /* hostile numbers must not crash */
+    mc_rx = -2000000000; mc_ry = 2000000000; mc_wheel = -2000000000; send(EV_TICK, 0, 0, 0); redraw();
+    held[0x11] = 1; for (int i = 0; i < 200; i++) { now += 3; send(EV_TICK, 0, 0, 0); } held[0x11] = 0; redraw();   /* walk into walls */
+    held[0x2A] = 1; held[0x20] = 1; for (int i = 0; i < 100; i++) send(EV_TICK, 0, 0, 0); held[0x2A] = held[0x20] = 0; redraw();
+    uint32_t h3 = hash_canvas();
+    send(EV_KEY, 0, 0, LK_ESC); CHECK(mc_cap == 0); redraw(); CHECK(has("Click the window"));
+    send(EV_CLICK, 10, 10, 0); CHECK(mc_cap == 1);
+    send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);                  /* closing gives the mouse back */
+    return h3;
+}
 static int run_one(int which, uint32_t *hash) {
     reset_state();
     uint8_t *mem = (hdr.flags & LAPP_F_BIG) ? bigarena : arena[which];
@@ -404,6 +444,7 @@ static int run_one(int which, uint32_t *hash) {
     else if (nameeq(hdr.name, "Stopwatch")) *hash = scenario_stopwatch();
     else if (nameeq(hdr.name, "Cube3D")) *hash = scenario_cube3d();
     else if (nameeq(hdr.name, "Maze3D")) *hash = scenario_maze3d();
+    else if (nameeq(hdr.name, "Mousey Maze")) *hash = scenario_mousemaze();
     else if (nameeq(hdr.name, "CrashTest")) *hash = scenario_crashtest();
     else { out("  no scenario for this app; only loaded + drew\n"); send(EV_INIT, 0, 0, 0); redraw(); *hash = hash_canvas(); }
     return 0;
