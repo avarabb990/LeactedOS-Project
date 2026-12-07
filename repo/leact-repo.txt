@@ -1,5 +1,6 @@
 LEACT-REPO 1
 # name|file|version|description
+blockworld|pkg/blockworld.lapp|1.0|Textured block world with mouse look (needs LeactedOS v26)
 crashtest|pkg/crashtest.lapp|1.0|Stress test - can freeze the OS, for testing only
 cube3d|pkg/cube3d.lapp|1.0|Spinning 3D cube demo
 doodle|pkg/doodle.lapp|1.0|Simple drawing pad

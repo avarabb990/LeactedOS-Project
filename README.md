@@ -20,11 +20,12 @@ Apps available right now:
 | `pong` | Pong against the computer, first to 7 |
 | `stopwatch` | Stopwatch with laps and a countdown timer |
 | `mousemaze` | Ray-cast maze with mouse look (needs v26 or newer) |
+| `blockworld` | Textured block-world demo with mouse look (needs v26 or newer) |
 | `cube3d`, `maze3d` | Spinning cube and a ray-cast maze (made by Grok) |
 | `crashtest` | Stress test that tries to break the OS; can freeze it on purpose |
 | `snake`, `doodle`, `hello` | Snake, a drawing pad, and the SDK demo |
 
-To add your own app: write it in `sdk/apps/`, run `make -C sdk`, then `python3 tools/mkrepo.py --dir repo sdk/out/*.lapp` and push.
+To add your own app: write it in `sdk/apps/`, run `make -C sdk`, then `python3 tools/mkrepo.py --dir repo sdk/out/*.lapp` and push. The root `make` builds `apps.img` with the SDK apps and syncs BlockWorld's package in the GitHub-backed `repo/`.
 
 See "Networking and TLS" in [BUILDING.md](BUILDING.md). Build instructions and the app SDK guide are in [BUILDING.md](BUILDING.md).
 

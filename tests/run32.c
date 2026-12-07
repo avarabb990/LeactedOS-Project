@@ -401,6 +401,26 @@ static uint32_t scenario_crashtest(void) {
     send(EV_CLOSE, 0, 0, 0);
     return hash_canvas();
 }
+static uint32_t scenario_blockworld(void) {
+    send(EV_INIT, 0, 0, 0); redraw();
+    CHECK(has("BlockWorld"));
+    uint32_t h0 = hash_canvas();
+    send(EV_CLICK, 100, 100, 0); send(EV_RELEASE, 0, 0, 0);
+    CHECK(mc_cap == 1);
+    mc_rx = 120; mc_ry = 20; send(EV_TICK, 0, 0, 0); redraw();
+    CHECK(hash_canvas() != h0);
+    mc_wheel = 3; send(EV_TICK, 0, 0, 0);
+    held[0x11] = 1; for (int i = 0; i < 20; i++) send(EV_TICK, 0, 0, 0); held[0x11] = 0;
+    mc_rx = 2000000000; mc_ry = -2000000000; mc_wheel = 2000000000;
+    send(EV_TICK, 0, 0, 0);
+    mc_rx = -2000000000; mc_ry = 2000000000; mc_wheel = -2000000000;
+    send(EV_TICK, 0, 0, 0);
+    redraw();
+    send(EV_KEY, 0, 0, LK_ESC); CHECK(mc_cap == 0);
+    send(EV_CLICK, 10, 10, 0); CHECK(mc_cap == 1);
+    send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);
+    return hash_canvas();
+}
 static uint32_t scenario_mousemaze(void) {
     send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Click the window"));
     uint32_t h0 = hash_canvas();
@@ -433,7 +453,11 @@ static int run_one(int which, uint32_t *hash) {
     if (err) { out("  load error: "); out(err); out("\n"); return 1; }
     entry = (entry_fn)(uintptr_t)(mem + hdr.entry_off);
     ox = 0; oy = 0; ow = hdr.win_w; oh = hdr.win_h;
-    if (hdr.flags & LAPP_F_BIG) { *hash = (uint32_t)scenario_big(big_shots); return 0; }
+    if (hdr.flags & LAPP_F_BIG) {
+        if (nameeq(hdr.name, "BlockWorld")) *hash = (uint32_t)scenario_blockworld();
+        else *hash = (uint32_t)scenario_big(big_shots);
+        return 0;
+    }
     if (nameeq(hdr.name, "Hello")) *hash = scenario_hello();
     else if (nameeq(hdr.name, "Snake")) *hash = scenario_snake();
     else if (nameeq(hdr.name, "Doodle")) *hash = scenario_doodle();

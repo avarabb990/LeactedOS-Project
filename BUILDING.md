@@ -8,13 +8,13 @@ Blank disk for LeactedFS: `qemu-img create -f raw disk.img 64M` (the Installer f
 FAT test disk: `python3 tools/mkfat.py disk.img --type 32 --src myfolder/`
 
 ## Build
-    make                 build leacteos.bin (needs gcc -m32 and ld)
+    make                 build leacteos.bin and apps.img (needs gcc -m32, ld and python3)
     make -C sdk          build the sample apps into sdk/out/*.lapp
     sh tests/run_all.sh  run every test (needs python3 and gcc)
 
 ## Apps (.lapp)
 An app is a small file the OS can load and run. To try the samples:
-1. Attach `apps.img` (FAT16, holds hello / snake / doodle) as a drive, open it in the
+1. Attach `apps.img` (FAT16, holds the SDK sample apps) as a drive, open it in the
    File Manager, double-click a `.lapp` file and press **Open** on "Run as app".
 2. Or copy one into LeactedFS with **Import**, then in the Terminal: `run hello`.
    Terminal commands: `run APP`, `apps` (list), `appinfo APP`.
