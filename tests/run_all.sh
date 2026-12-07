@@ -4,10 +4,13 @@ set -e
 cd "$(dirname "$0")/.."
 make -C sdk >/dev/null
 python3 tests/gen_images.py >/dev/null
+# Header-only fixed-point 3D unit tests
+gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -I. -o tests/out/leacted3d_test tests/leacted3d_test.c
+./tests/out/leacted3d_test
 # 1. real compiled apps, executed as 32-bit code at two different addresses
 gcc -m32 -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -nostdlib -static \
     -Wl,-N -Wl,--no-warn-rwx-segments -o tests/run32 tests/run32.c
-for a in hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze; do ./tests/run32 sdk/out/$a.lapp tests/out/app_$a.ppm | tail -1; done
+for a in hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze blockworld; do ./tests/run32 sdk/out/$a.lapp tests/out/app_$a.ppm | tail -1; done
 for a in cube3d maze3d crashtest; do ./tests/run32 repo/pkg/$a.lapp tests/out/app_$a.ppm | tail -1; done
 # 1a. look inside the games: line clears, merges, random-play soak under ASan
 for d in TETRIS 2048; do
