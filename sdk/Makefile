@@ -40,7 +40,7 @@ $(OUT):
 $(OUT)/leact_rt.o: leact_rt.c | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OUT)/%.o: apps/%.c leact.h leact_util.h | $(OUT)
+$(OUT)/%.o: apps/%.c leact.h leact_util.h leacted3d.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/%.elf: $(OUT)/%.o $(OUT)/leact_rt.o app.ld
