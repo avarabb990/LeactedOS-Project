@@ -3,7 +3,7 @@ LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable 
 
 ## Run it make sure to run it in the releases folder
 ```
-qemu-system-i386 -cdrom leacteos-v26-mousey.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
+qemu-system-i386 -cdrom leacteos-v27-blocky.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
 ```
 Add `-drive file=disk.img,format=raw,if=ide` (up to four drives, shown as C: to F:) to give the File Manager something to browse. `-nic user,model=rtl8139` gives the OS a network card (the Realtek RTL8139 is the only one supported) for the Browser, `wget`, `ping` and `leact-get`.
 
@@ -20,6 +20,7 @@ Apps available right now:
 | `pong` | Pong against the computer, first to 7 |
 | `stopwatch` | Stopwatch with laps and a countdown timer |
 | `mousemaze` | Ray-cast maze with mouse look (needs v26 or newer) |
+| `l3dblocks` | Block world drawn by the Leacted3D software renderer: mouse look, break and place blocks (needs v26 or newer) |
 | `cube3d`, `maze3d` | Spinning cube and a ray-cast maze (made by Grok) |
 | `crashtest` | Stress test that tries to break the OS; can freeze it on purpose |
 | `snake`, `doodle`, `hello` | Snake, a drawing pad, and the SDK demo |
@@ -166,3 +167,10 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * Apps that only use API 1 or 2 are unchanged. An app that needs the new calls is built with `mkapp.py --api 3` and refuses to start on an older LeactedOS.
 * Tests: `host_test.c` covers wheel packets, capture, Ctrl+Alt and window changes; `tests/run32.c` runs Mousey Maze and DOOM with a pretend mouse.
 * Release files: `releases/leacteos-v26-mousey.bin` and `.iso`.
+
+## v27 "Blocky": Leacted3D, a software 3D renderer
+* **Leacted3D** (`sdk/leacted3d.h`, one header, no libraries): a real 3D renderer for LeactedOS apps. Integer maths only (no FPU, no libgcc), so it builds into any app. You give it two buffers (colour and depth) and it draws **perspective-correct textured triangles** with a depth buffer, near and side clipping, alpha-tested textures (leaves, fences), flat tint per face (cheap lighting) and distance fog. A camera has a position, yaw, pitch and field of view; coordinates are 1/1024 of a block, angles quarter degrees.
+* **Leacted3D Blocks** (`sdk/apps/l3dblocks.c`, in the App Store as `l3dblocks`): a 48x24x48 block world with hills, beaches, trees and a little plaza, drawn 256x160 and scaled 2x onto the 512x320 window. Click the window to capture the mouse and look around. W A S D walk (Shift runs), Space jumps, **F** flies, the **left button breaks** and the **right button places** the selected block, the wheel or 1-7 picks the block, Esc or Ctrl+Alt gives the mouse back. The title line shows frames per second and how many triangles and pixels were drawn, so you can see how fast it runs on your machine. It is a big app (API 3), so it needs v26 or newer.
+* This is the first step towards porting ClassiCube: the renderer is the part ClassiCube needs from a graphics card. Networking and more of the C library still have to come.
+* Tests: `tests/l3d_test.c` checks the sine table against libm, the 64/32 divide, exact pixel counts and depths of walls, culling, draw-order independence, textures, tint, alpha, a perspective-correct floor, fog, clipping, camera turns and 30,000 random wild triangles under ASan/UBSan; it also checks that the header builds as freestanding 32-bit code with no helper calls. `tests/run32.c` plays the demo (look, walk, jump, break and place blocks, hostile mouse values).
+* Release files: `releases/leacteos-v27-blocky.bin` and `.iso`.

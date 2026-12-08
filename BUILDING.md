@@ -73,3 +73,7 @@ The boot loader sources are in `boot/`; `python3 tools/mkboot.py` (needs nasm) r
 
 ## DOOM and big apps
 `make -C sdk/doom` builds `sdk/out/doom.lapp` from `sdk/doom/src` (doomgeneric, GPL) with the small C library in `sdk/doom/libc.c`. To run it in the test program: `DOOM_WAD=/path/freedoom1.wad sh tests/run_all.sh`, or `tests/run32 sdk/out/doom.lapp tests/out/doom /path/game.wad` (writes `tests/out/doom_0.ppm` ... pictures).
+
+## Leacted3D (software 3D renderer)
+`sdk/leacted3d.h` is a single header: include it in an app, call `l3d_init`, `l3d_camera`, `l3d_texture`, `l3d_flags`, `l3d_tint`, `l3d_tri`/`l3d_quad`, then show the colour buffer with `blit_scaled`. See the comment at the top of the header and `sdk/apps/l3dblocks.c` for a complete example. Apps that use big buffers must be big apps (`mkapp.py --big --api 3`; in `sdk/Makefile` set `BIG_name = 1`). `tests/l3d_test.c` is the native test (`gcc -m64 -fsanitize=address,undefined tests/l3d_test.c -lm`).
+

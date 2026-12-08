@@ -5,6 +5,7 @@ cube3d|pkg/cube3d.lapp|1.0|Spinning 3D cube demo
 doodle|pkg/doodle.lapp|1.0|Simple drawing pad
 game2048|pkg/game2048.lapp|1.0|2048 sliding tile puzzle
 hello|pkg/hello.lapp|1.0|Hello demo app
+l3dblocks|pkg/l3dblocks.lapp|1.0|Block world, mouse look, break and place (Leacted3D, needs LeactedOS v26)
 maze3d|pkg/maze3d.lapp|1.0|First-person 3D maze demo
 minesweeper|pkg/minesweeper.lapp|1.0|Minesweeper 9x9 with flags, chording and best time
 mousemaze|pkg/mousemaze.lapp|1.0|First-person maze with mouse look (needs LeactedOS v26)

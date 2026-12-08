@@ -13,8 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
-#define OS_VERSION  "v26"        /* every release has a number and a codename */
-#define OS_CODENAME "Mousey"
+#define OS_VERSION  "v27"        /* every release has a number and a codename */
+#define OS_CODENAME "Blocky"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;

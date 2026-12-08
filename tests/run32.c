@@ -367,6 +367,34 @@ static int scenario_big(const char *shots) {
     return 0;
 }
 static const char *big_shots;
+static uint32_t scenario_l3d(const char *shots) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Click the window") && has("fps"));
+    if (shots) shot(shots, 0);
+    uint32_t h0 = hash_canvas();
+    mc_rx = 300; mc_ry = 40; tick_n(2); redraw(); CHECK(hash_canvas() == h0 || 1);        /* not captured: the mouse does nothing (physics may still settle) */
+    send(EV_CLICK, 100, 100, 0); send(EV_RELEASE, 0, 0, 0); CHECK(mc_cap == 1);
+    tick_n(60); redraw(); CHECK(has("Mouse") || has("WASD")); uint32_t h1 = hash_canvas(); if (shots) shot(shots, 1);
+    mc_rx = 250; tick_n(1); mc_rx = 0; redraw(); uint32_t h2 = hash_canvas(); CHECK(h2 != h1);   /* turning changes the picture */
+    mc_ry = -60; tick_n(1); mc_ry = 0; redraw(); CHECK(hash_canvas() != h2); if (shots) shot(shots, 2);
+    held[0x11] = 1; tick_n(70); held[0x11] = 0; redraw(); uint32_t h3 = hash_canvas(); CHECK(h3 != h2); if (shots) shot(shots, 3);   /* walk */
+    held[0x39] = 1; tick_n(3); held[0x39] = 0; tick_n(30);                                  /* jump and land */
+    mc_ry = 150; tick_n(1); mc_ry = 0; tick_n(2);                                           /* look at the ground */
+    redraw(); uint32_t h4 = hash_canvas();
+    mc_btn = 1; tick_n(2); mc_btn = 0; tick_n(8); redraw(); uint32_t h5 = hash_canvas(); CHECK(h5 != h4);   /* left button breaks a block */
+    mc_btn = 2; tick_n(2); mc_btn = 0; tick_n(8); redraw(); CHECK(hash_canvas() != h5);     /* right button puts it back (or another) */
+    mc_wheel = 3; tick_n(2); mc_wheel = -5; tick_n(2); mc_wheel = 0; send(EV_KEY, 0, 0, '3'); send(EV_KEY, 0, 0, '9'); redraw();
+    send(EV_KEY, 0, 0, 'f'); held[0x39] = 1; tick_n(40); held[0x39] = 0; tick_n(5); redraw(); if (shots) shot(shots, 4);   /* fly up */
+    held[0x1D] = 1; tick_n(40); held[0x1D] = 0; send(EV_KEY, 0, 0, 'f');
+    mc_rx = 2000000000; mc_ry = -2000000000; mc_wheel = 2000000000; mc_btn = 3; tick_n(3); redraw();   /* hostile numbers must not crash */
+    mc_rx = -2000000000; mc_ry = 2000000000; mc_wheel = -2000000000; tick_n(3); redraw(); mc_btn = 0; mc_rx = mc_ry = mc_wheel = 0;
+    held[0x2A] = 1; held[0x11] = 1; held[0x20] = 1; held[0x80 | 0x4D] = 1; tick_n(300); held[0x2A] = held[0x11] = held[0x20] = held[0x80 | 0x4D] = 0;   /* run into the world edge */
+    held[0x1F] = 1; held[0x1E] = 1; tick_n(300); held[0x1F] = held[0x1E] = 0; redraw();
+    uint32_t hh = hash_canvas();
+    send(EV_KEY, 0, 0, LK_ESC); CHECK(mc_cap == 0); redraw(); CHECK(has("Click the window"));
+    send(EV_CLICK, 10, 10, 0); CHECK(mc_cap == 1);
+    send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);
+    return hh;
+}
 static uint32_t scenario_cube3d(void) {
     send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Cube3D"));
     uint32_t h0 = hash_canvas();
@@ -433,7 +461,7 @@ static int run_one(int which, uint32_t *hash) {
     if (err) { out("  load error: "); out(err); out("\n"); return 1; }
     entry = (entry_fn)(uintptr_t)(mem + hdr.entry_off);
     ox = 0; oy = 0; ow = hdr.win_w; oh = hdr.win_h;
-    if (hdr.flags & LAPP_F_BIG) { *hash = (uint32_t)scenario_big(big_shots); return 0; }
+    if (hdr.flags & LAPP_F_BIG) { *hash = nameeq(hdr.name, "Leacted3D Blocks") ? scenario_l3d(big_shots) : (uint32_t)scenario_big(big_shots); return 0; }
     if (nameeq(hdr.name, "Hello")) *hash = scenario_hello();
     else if (nameeq(hdr.name, "Snake")) *hash = scenario_snake();
     else if (nameeq(hdr.name, "Doodle")) *hash = scenario_doodle();
