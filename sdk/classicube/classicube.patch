@@ -12,7 +12,7 @@ index d75614a..16dd753 100644
  	/* since it's not easily visible to end users */
  	Chat_Logging = Options_GetBool(OPT_CHAT_LOGGING, false);
 diff --git a/src/Core.h b/src/Core.h
-index 56ffbee..9dab960 100644
+index 56ffbee..a78e2f3 100644
 --- a/src/Core.h
 +++ b/src/Core.h
 @@ -643,6 +643,21 @@ typedef cc_uint8  cc_bool;
@@ -32,7 +32,7 @@ index 56ffbee..9dab960 100644
 +	#undef  CC_BUILD_RESOURCES
 +	#undef  CC_BUILD_NETWORKING
 +	#undef  CC_BUILD_FILESYSTEM
-+	#define DEFAULT_GFX_BACKEND CC_GFX_BACKEND_SOFTGPU
++	#define DEFAULT_GFX_BACKEND CC_GFX_BACKEND_SOFTFP
 +	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
  #elif defined PLAT_32X
  	#define CC_BUILD_32X

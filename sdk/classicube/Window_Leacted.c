@@ -16,8 +16,8 @@
 #include "leact.h"
 
 #ifndef LC_FB_W
-#define LC_FB_W 320
-#define LC_FB_H 200
+#define LC_FB_W 256
+#define LC_FB_H 160
 #endif
 extern const struct leact_api *LC_A;
 

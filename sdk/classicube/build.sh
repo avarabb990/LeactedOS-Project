@@ -25,7 +25,7 @@ for f in src/*.c src/leacted/*.c; do
     case $f in
         src/Launcher.c|src/LScreens.c|src/LWeb.c|src/LWidgets.c) continue;;
         src/Window_*|src/Platform_*|src/Audio_*|src/Graphics_*|src/LBackend*|src/_*|src/SSL.c|src/Certs.c) 
-            case $f in src/Graphics_SoftGPU.c|src/Audio_Null.c) ;; *) continue;; esac;;
+            case $f in src/Graphics_SoftGPU.c|src/Graphics_SoftFP.c|src/Audio_Null.c) ;; *) continue;; esac;;
     esac
     gcc $CFLAGS -c $f -o out/$(basename $f .c).o
 done

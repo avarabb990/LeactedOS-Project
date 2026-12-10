@@ -4,7 +4,13 @@
 
 static uint64_t udivmod64(uint64_t n, uint64_t d, uint64_t *rem) {
     if (d == 0) { if (rem) *rem = 0; return 0; }
-    if ((n >> 32) == 0 && (d >> 32) == 0) { if (rem) *rem = (uint32_t)n % (uint32_t)d; return (uint32_t)n / (uint32_t)d; }
+    if ((d >> 32) == 0) {                              /* divisor fits 32 bits: one or two hardware divides */
+        uint32_t dd = (uint32_t)d, hi = (uint32_t)(n >> 32), lo = (uint32_t)n, q1 = 0, q0, r;
+        if (hi >= dd) { q1 = hi / dd; hi %= dd; }
+        __asm__("divl %4" : "=a"(q0), "=d"(r) : "a"(lo), "d"(hi), "r"(dd) : "cc");
+        if (rem) *rem = r;
+        return ((uint64_t)q1 << 32) | q0;
+    }
     uint64_t q = 0, r = 0;
     for (int i = 63; i >= 0; i--) {
         r = (r << 1) | ((n >> i) & 1);
