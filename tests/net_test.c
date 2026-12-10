@@ -96,7 +96,7 @@ int main(void) {
     int t = (fetch("http://local.test/big"), run_until_http(20000)); CHECK(t >= 0); CHECK(http_st == H_DONE && http_len == 100000);
     for (int i = 0; i < 100000; i++) if (http_body[i] != pat(i)) { printf("big body mismatch at %d\n", i); exit(1); }
     printf("100 KB in %d ms (fake clock), %d server frames\n", t, srv_tx_frames);
-    fetch("http://local.test/huge"); CHECK(run_until_http(30000) >= 0); CHECK(http_st == H_DONE && http_len == HTTP_MAX && http_trunc);   /* cut at the limit but finishes */
+    fetch("http://local.test/huge"); CHECK(run_until_http(30000) >= 0); CHECK(http_st == H_DONE && http_len == 600000 && !http_trunc);   /* 600 KB no longer exceeds the 3 MB limit */
     for (int i = 0; i < 5000; i++) if (http_body[i] != pat(i)) { printf("huge body mismatch\n"); exit(1); }
 
     /* ---- packet loss: one dropped data segment must be repaired ---- */

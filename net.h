@@ -541,7 +541,7 @@ static void net_rx(const u8 *f, int n) {
 /* ------------------------------------------------------------------ */
 /* HTTP client: http_start(url), then poll until http_st is H_DONE/H_ERR */
 /* ------------------------------------------------------------------ */
-#define HTTP_MAX 524288
+#define HTTP_MAX (3u << 20)
 enum { H_IDLE, H_DHCP, H_DNS, H_CONN, H_TLS, H_HEAD, H_BODY, H_DONE, H_ERR };
 static int http_st;
 static char http_url[320], http_host[100], http_path[220], http_msg[72], http_ctype[40], http_loc[320];

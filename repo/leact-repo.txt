@@ -1,7 +1,9 @@
 LEACT-REPO 1
 # name|file|version|description
 crashtest|pkg/crashtest.lapp|1.0|Stress test - can freeze the OS, for testing only
+classicube|pkg/classicube.lapp|1.0|Classicube offline singleplayer (needs LeactedOS v28)
 cube3d|pkg/cube3d.lapp|1.0|Spinning 3D cube demo
+doom|pkg/doom.lapp|1.0|DOOM (needs a FAT drive and DOOM WAD)
 doodle|pkg/doodle.lapp|1.0|Simple drawing pad
 game2048|pkg/game2048.lapp|1.0|2048 sliding tile puzzle
 hello|pkg/hello.lapp|1.0|Hello demo app

@@ -13,8 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
-#define OS_VERSION  "v28"        /* every release has a number and a codename */
-#define OS_CODENAME "Classic"
+#define OS_VERSION  "v29"        /* every release has a number and a codename */
+#define OS_CODENAME "Depot"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;
@@ -897,6 +897,181 @@ static u32 fat_next(const struct fatvol *v, u32 c) {
     else { val = rd32(s + o) & 0x0FFFFFFF; eoc = 0x0FFFFFF8; }
     if (val < 2 || val >= eoc || val >= v->clusters + 2) return 0;
     return val;
+}
+static int fat_dir_sector(const struct fatvol *v, u32 cluster, u32 idx, u8 *buf);
+static int fat_readdir(const struct fatvol *v, u32 cluster, struct dent *out, int max);
+/* FAT write helpers used by App Store installs. Packages stay in the root
+ * folder of the first FAT drive; only 8.3 names are needed there. */
+static u32 fat_eoc(const struct fatvol *v) { return v->type == 12 ? 0xFF8 : v->type == 16 ? 0xFFF8 : 0x0FFFFFF8; }
+static int fat_get_entry(const struct fatvol *v, u32 c, u32 *val) {
+    u32 off = v->type == 12 ? c + c / 2 : v->type == 16 ? c * 2 : c * 4;
+    u32 lba = v->fat_lba + off / 512, o = off % 512;
+    u8 s[512];
+    if (!ata_read(v->drive, lba, 1, s)) return 0;
+    if (v->type == 12) {
+        u32 hi;
+        if (o == 511) { u8 s2[512]; if (!ata_read(v->drive, lba + 1, 1, s2)) return 0; hi = s2[0]; }
+        else hi = s[o + 1];
+        u32 x = s[o] | (hi << 8); *val = (c & 1) ? x >> 4 : x & 0x0FFF;
+    } else if (v->type == 16) *val = rd16(s + o);
+    else *val = rd32(s + o) & 0x0FFFFFFF;
+    return 1;
+}
+static int fat_set_entry(const struct fatvol *v, u32 c, u32 val) {
+    u32 off = v->type == 12 ? c + c / 2 : v->type == 16 ? c * 2 : c * 4;
+    u32 lba = v->fat_lba + off / 512, o = off % 512;
+    u8 s[512];
+    if (!ata_read(v->drive, lba, 1, s)) return 0;
+    if (v->type == 12) {
+        u32 x = s[o] | (o == 511 ? 0 : s[o + 1] << 8);
+        if (c & 1) x = (x & 0x000F) | (val << 4); else x = (x & 0xF000) | (val & 0x0FFF);
+        s[o] = (u8)x;
+        if (o == 511) {
+            u8 s2[512]; if (!ata_read(v->drive, lba + 1, 1, s2)) return 0;
+            s2[0] = (u8)(x >> 8); if (!ata_write(v->drive, lba + 1, 1, s2)) return 0;
+        } else s[o + 1] = (u8)(x >> 8);
+    } else if (v->type == 16) { s[o] = (u8)val; s[o + 1] = (u8)(val >> 8); }
+    else { s[o] = (u8)val; s[o + 1] = (u8)(val >> 8); s[o + 2] = (u8)(val >> 16); s[o + 3] = (u8)(val >> 24); }
+    if (!ata_write(v->drive, lba, 1, s)) return 0;
+    for (u32 f = 1; f < v->nfats; f++) if (!ata_write(v->drive, lba + f * v->fatsz, 1, s)) return 0;
+    fat_cache_drive = -1;
+    return 1;
+}
+static int fat_free_chain(const struct fatvol *v, u32 c) {
+    u32 guard = v->clusters + 2;
+    while (c >= 2 && guard--) {
+        u32 n = 0;
+        if (!fat_get_entry(v, c, &n)) return 0;
+        if (!fat_set_entry(v, c, 0)) return 0;
+        c = n;
+    }
+    return 1;
+}
+static u32 fat_alloc_chain(const struct fatvol *v, u32 count) {
+    u32 first = 0, prev = 0;
+    for (u32 c = 2; c < v->clusters + 2 && count; c++) {
+        u32 x;
+        if (!fat_get_entry(v, c, &x) || x) continue;
+        if (!fat_set_entry(v, c, fat_eoc(v))) return 0;
+        if (prev) if (!fat_set_entry(v, prev, c)) return 0;
+        if (!first) first = c;
+        prev = c; count--;
+    }
+    return count ? 0 : first;
+}
+static int fat_short_name(char *out, const char *name) {
+    int i, p = 0;
+    memset(out, ' ', 11);
+    for (i = 0; name[i] && p < 8; i++) {
+        char c = name[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) continue;
+        out[p++] = c;
+    }
+    if (!p) return 0;
+    out[8] = 'L'; out[9] = 'A'; out[10] = 'P';
+    return 1;
+}
+static int fat_find_root_file(const struct fatvol *v, const char *name, u32 *cluster, u32 *size) {
+    struct dent ents[MAX_DENT];
+    u32 root = v->type == 32 ? v->root_cluster : 0;
+    int n = fat_readdir(v, root, ents, MAX_DENT);
+    char shortname[11]; if (!fat_short_name(shortname, name)) return 0;
+    char wanted[44];
+    int p = 0;
+    while (p < 11 && p < 8 && shortname[p] != ' ') wanted[p] = shortname[p], p++;
+    wanted[p++] = '.'; wanted[p++] = 'L'; wanted[p++] = 'A'; wanted[p++] = 'P'; wanted[p] = 0;
+    for (int i = 0; i < n; i++) if (!kstrcmp(ents[i].name, wanted) || !kstrcmp(ents[i].name, name)) {
+        *cluster = ents[i].cluster; *size = ents[i].size; return 1;
+    }
+    return 0;
+}
+static int fat_write_root_file(const struct fatvol *v, const char *name, const void *data, u32 len) {
+    u32 oldc = 0, olds = 0;
+    if (fat_find_root_file(v, name, &oldc, &olds)) fat_free_chain(v, oldc);
+    u32 csz = v->spc * 512, clusters = (len + csz - 1) / csz;
+    if (!clusters) clusters = 1;
+    u32 first = fat_alloc_chain(v, clusters);
+    if (!first) return 0;
+    const u8 *p = (const u8 *)data;
+    u32 c = first, got = 0;
+    while (got < len && c) {
+        u32 n = len - got < csz ? len - got : csz;
+        u8 sector[512];
+        u32 take = 0;
+        while (take < n) {
+            u32 block = n - take > 512 ? 512 : n - take;
+            memcpy(sector, p + got + take, block);
+            if (block < sizeof sector) memset(sector + block, 0, sizeof sector - block);
+            if (!ata_write(v->drive, v->data_lba + (c - 2) * v->spc + take / 512, 1, sector)) return 0;
+            take += block;
+        }
+        got += n;
+        c = fat_next(v, c);
+    }
+    char shortname[11];
+    if (!fat_short_name(shortname, name)) return 0;
+    u32 root = v->type == 32 ? v->root_cluster : 0;
+    for (u32 idx = 0; idx < 100000; idx++) {
+        u8 s[512];
+        if (!fat_dir_sector(v, root, idx, s)) break;
+        u32 dirlba;
+        if (v->type == 32) {
+            u32 c = root, hops = idx / v->spc;
+            while (hops--) { c = fat_next(v, c); if (!c) break; }
+            if (!c) break;
+            dirlba = v->data_lba + (c - 2) * v->spc + (idx % v->spc);
+        } else dirlba = v->root_lba + idx;
+        for (u32 o = 0; o < 512; o += 32) {
+            u8 *de = s + o;
+            if (de[0] == 0 || de[0] == 0xE5 || !memcmp(de, shortname, 11)) {
+                if (de[0] != 0 && de[0] != 0xE5) {
+                    u32 old = ((u32)rd16(de + 20) << 16) | rd16(de + 26);
+                    if (v->type != 32) old &= 0xFFFF;
+                    if (old) fat_free_chain(v, old);
+                }
+                memset(de, 0, 32);
+                memcpy(de, shortname, 11); de[11] = 0x20;
+                de[26] = (u8)first; de[27] = (u8)(first >> 8);
+                de[20] = (u8)(first >> 16); de[21] = (u8)(first >> 24);
+                de[28] = (u8)len; de[29] = (u8)(len >> 8); de[30] = (u8)(len >> 16); de[31] = (u8)(len >> 24);
+                return ata_write(v->drive, dirlba, 1, s);
+            }
+        }
+    }
+    return 0;
+}
+static int fat_delete_root_file(const char *name) {
+    struct fatvol v; u32 cluster = 0, size = 0;
+    for (int d = 0; d < N_DRIVES; d++) {
+        if (!drv[d].present || drv[d].type != DT_FAT) continue;
+        if (!fat_mount(d, &v)) continue;
+        if (!fat_find_root_file(&v, name, &cluster, &size)) continue;
+        u32 root = v.type == 32 ? v.root_cluster : 0;
+        u8 s[512];
+        for (u32 idx = 0; idx < 100000; idx++) {
+            if (!fat_dir_sector(&v, root, idx, s)) break;
+            for (u32 o = 0; o < 512; o += 32) {
+                u8 *de = s + o;
+                if (!memcmp(de, ".          ", 11) || !memcmp(de, "..         ", 11)) continue;
+                u32 c = ((u32)rd16(de + 20) << 16) | rd16(de + 26);
+                if (v.type != 32) c &= 0xFFFF;
+                if (c == cluster) {
+                    de[0] = 0xE5;
+                    u32 dirlba;
+                    if (v.type == 32) {
+                        u32 dc = root, hops = idx / v.spc;
+                        while (hops--) { dc = fat_next(&v, dc); if (!dc) break; }
+                        if (!dc) break;
+                        dirlba = v.data_lba + (dc - 2) * v.spc + (idx % v.spc);
+                    } else dirlba = v.root_lba + idx;
+                    if (!ata_write(v.drive, dirlba, 1, s)) return 0;
+                    return fat_free_chain(&v, cluster);
+                }
+            }
+        }
+    }
+    return 0;
 }
 /* read the idx-th sector of a directory (cluster 0 = root); 0 when past the end */
 static int fat_dir_sector(const struct fatvol *v, u32 cluster, u32 idx, u8 *buf) {
@@ -2359,6 +2534,32 @@ static int lg_installed(const char *name) {
     char nm[FS_NAME]; ksnprintf(nm, sizeof nm, "%s.lapp", name);
     return fs_find(nm);
 }
+static int lg_find_fat(const char *name, struct fatvol *v, u32 *cluster, u32 *size) {
+    for (int d = 0; d < N_DRIVES; d++) {
+        if (!drv[d].present || drv[d].type != DT_FAT) continue;
+        if (fat_mount(d, v) && fat_find_root_file(v, name, cluster, size)) return d;
+    }
+    return -1;
+}
+static int lg_installed_any(const char *name) {
+    if (lg_installed(name) >= 0) return 1;
+    struct fatvol v; u32 c = 0, s = 0;
+    return lg_find_fat(name, &v, &c, &s) >= 0;
+}
+static int lg_open_installed(const char *name, struct fref *fr) {
+    int f = lg_installed(name);
+    if (f >= 0) {
+        fr->kind = 1; fr->cluster = (u32)f; fr->size = fsdir[f].size;
+        kstrcpy(fr->name, fsdir[f].name, sizeof fr->name);
+        return 1;
+    }
+    struct fatvol v; u32 c, s;
+    int d = lg_find_fat(name, &v, &c, &s);
+    if (d < 0) return 0;
+    fr->kind = 2; fr->drive = d; fr->cluster = c; fr->size = s;
+    ksnprintf(fr->name, sizeof fr->name, "%s.lapp", name);
+    return 1;
+}
 /* header checksum of the repository copy (reads only the first 64 bytes); 0 if unreadable */
 static u32 lg_remote_crc(const struct tpath *repo, const struct lg_app *a) {
     struct fref f; u8 h[LAPP_HDR_SIZE];
@@ -2372,6 +2573,23 @@ static const char *lg_store(const struct lg_app *a, const u8 *data, u32 n, int *
     struct lapp_header h; const char *err = lapp_check(data, n, &h);
     if (err) return err;
     char nm[FS_NAME]; ksnprintf(nm, sizeof nm, "%s.lapp", a->name);
+    if (n > fs_slot_limit) {
+        struct fatvol v; u32 c = 0, s = 0;
+        int d = lg_find_fat(a->name, &v, &c, &s);
+        if (d >= 0) {
+            u8 oldh[LAPP_HDR_SIZE];
+            if (s >= LAPP_HDR_SIZE && fat_read_file(&v, c, LAPP_HDR_SIZE, oldh, sizeof oldh) == LAPP_HDR_SIZE &&
+                lapp_rd32(oldh + 28) == h.crc32) { *state = 2; return 0; }
+        }
+        d = -1;
+        for (int drive = 0; drive < N_DRIVES; drive++) {
+            if (!drv[drive].present || drv[drive].type != DT_FAT) continue;
+            if (fat_mount(drive, &v) && fat_write_root_file(&v, a->name, data, n)) { d = drive; break; }
+        }
+        if (d < 0) return "No writable FAT drive found.";
+        *state = s ? 1 : 0;
+        return 0;
+    }
     int ex = fs_find(nm);
     if (ex >= 0 && fsdir[ex].size >= LAPP_HDR_SIZE && lapp_rd32(fsdata[ex] + 28) == h.crc32) { *state = 2; return 0; }
     int i = fs_create(nm);
@@ -2386,9 +2604,9 @@ static const char *lg_install(const struct tpath *repo, const struct lg_app *a, 
     struct fref f;
     if (!lg_resolve(repo, a->file, &f)) return "Package file not found in the repository.";
     if (f.size > APP_FILE_MAX) return "Package is too big.";
-    u32 n = fref_load(&f, tbuf, FS_SLOT);
+    u32 n = fref_load(&f, app_tmp, APP_FILE_MAX);
     if (n != f.size) return "Disk read error.";
-    return lg_store(a, tbuf, n, state);
+    return lg_store(a, app_tmp, n, state);
 }
 
 /* ---- online repositories: the index and packages come over http(s) as a background job ---- */
@@ -2418,7 +2636,7 @@ static int lg_next_update(void) {                          /* start downloading 
     while (lg_ui < lg_n) {
         int i = lg_ui++;
         if (lg_arg[0] && !tp_ieq(lg_apps[i].name, lg_arg)) continue;
-        if (lg_installed(lg_apps[i].name) < 0) continue;
+        if (!lg_installed_any(lg_apps[i].name)) continue;
         char u[320]; url_join(lg_url, lg_apps[i].file, u, sizeof u);
         lg_cur = i; http_start(u);
         return 1;
@@ -2435,14 +2653,14 @@ static void lg_job_tick(void) {
         if (lg_op == LGO_LIST) {
             tprintf("Online repository: %d app(s)   * = installed\n", n);
             for (int i = 0; i < n; i++)
-                tprintf("%s %-14s %-5s %s\n", lg_installed(lg_apps[i].name) >= 0 ? "*" : " ", lg_apps[i].name, lg_apps[i].ver, lg_apps[i].desc);
+                tprintf("%s %-14s %-5s %s\n", lg_installed_any(lg_apps[i].name) ? "*" : " ", lg_apps[i].name, lg_apps[i].ver, lg_apps[i].desc);
             tputs("Update installed apps with: leact-get update\n");
             tjob = TJ_NONE; return;
         }
         if (lg_op == LGO_INFO) {
             int i = lg_find(lg_arg);
             if (i < 0) tprintf("No app called %s in the repository.\n", lg_arg);
-            else tprintf("%s  version %s\n%s\nfile: %s\nInstalled: %s\n", lg_apps[i].name, lg_apps[i].ver[0] ? lg_apps[i].ver : "?", lg_apps[i].desc, lg_apps[i].file, lg_installed(lg_apps[i].name) < 0 ? "no" : "yes");
+            else tprintf("%s  version %s\n%s\nfile: %s\nInstalled: %s\n", lg_apps[i].name, lg_apps[i].ver[0] ? lg_apps[i].ver : "?", lg_apps[i].desc, lg_apps[i].file, lg_installed_any(lg_apps[i].name) ? "yes" : "no");
             tjob = TJ_NONE; return;
         }
         if (lg_op == LGO_INSTALL) {
@@ -2580,6 +2798,7 @@ static void cmd_leactget(char **av, int ac) {
             int ins = lg_installed(lg_apps[i].name);
             const char *mark = " ";
             if (ins >= 0) { u32 rc = lg_remote_crc(&repo, &lg_apps[i]); mark = (rc && rc != lapp_rd32(fsdata[ins] + 28)) ? "!" : "*"; }
+            else if (lg_installed_any(lg_apps[i].name)) mark = "*";
             tprintf("%s %-14s %-5s %s\n", mark, lg_apps[i].name, lg_apps[i].ver, lg_apps[i].desc);
         }
         tputs("! = newer version available (leact-get update)\n");
@@ -2592,17 +2811,20 @@ static void cmd_leactget(char **av, int ac) {
         int i = lg_find(av[2]);
         if (i < 0) { tprintf("No app called %s in the repository.\n", av[2]); return; }
         tprintf("%s  version %s\n%s\nfile: %s\n", lg_apps[i].name, lg_apps[i].ver[0] ? lg_apps[i].ver : "?", lg_apps[i].desc, lg_apps[i].file);
-        int ins = lg_installed(lg_apps[i].name);
-        tprintf("Installed: %s\n", ins < 0 ? "no" : "yes");
+        tprintf("Installed: %s\n", lg_installed_any(lg_apps[i].name) ? "yes" : "no");
         return;
     }
     if (!kstrcmp(sub, "remove") || !kstrcmp(sub, "uninstall")) {
         if (ac < 3) { tputs("Usage: leact-get remove NAME\n"); return; }
         int ins = lg_installed(av[2]);
-        if (ins < 0) { tprintf("%s is not installed.\n", av[2]); return; }
-        char nm[FS_NAME]; kstrcpy(nm, fsdir[ins].name, sizeof nm);
-        int r = fs_delete(ins);
-        if (r < 0) tputs("Disk write failed!\n"); else tprintf("Removed %s.\n", nm);
+        if (ins >= 0) {
+            char nm[FS_NAME]; kstrcpy(nm, fsdir[ins].name, sizeof nm);
+            int r = fs_delete(ins);
+            if (r < 0) tputs("Disk write failed!\n"); else tprintf("Removed %s.\n", nm);
+            return;
+        }
+        if (!fat_delete_root_file(av[2])) { tprintf("%s is not installed.\n", av[2]); return; }
+        tprintf("Removed %s.\n", av[2]);
         return;
     }
     if (!kstrcmp(sub, "update") || !kstrcmp(sub, "upgrade")) {
@@ -2611,7 +2833,7 @@ static void cmd_leactget(char **av, int ac) {
         int done = 0, checked = 0;
         for (int i = 0; i < lg_n; i++) {
             if (ac > 2 && !tp_ieq(lg_apps[i].name, av[2])) continue;
-            if (lg_installed(lg_apps[i].name) < 0) continue;
+            if (!lg_installed_any(lg_apps[i].name)) continue;
             checked++;
             int st = 0; const char *err = lg_install(&repo, &lg_apps[i], &st);
             if (err) tprintf("%s: %s\n", lg_apps[i].name, err);
@@ -3400,7 +3622,7 @@ static void store_draw(int x, int y, int w, int h) {
     if (st_state == 2) for (int r = 0; r < rows; r++) {
         int i = st_scroll + r; if (i >= lg_n) break;
         const struct lg_app *a = &lg_apps[i];
-        int ry = y + ST_TOP + r * ST_ROW, ins = lg_installed(a->name) >= 0, dl = tjob == TJ_STORE && st_stage == 1 && st_dl == i;
+        int ry = y + ST_TOP + r * ST_ROW, ins = lg_installed_any(a->name), dl = tjob == TJ_STORE && st_stage == 1 && st_dl == i;
         rect(x, ry, lw, ST_ROW - 2, i == st_sel ? RGB(225, 236, 252) : C_LIGHT); rect(x, ry + ST_ROW - 2, lw, 1, RGB(200, 200, 205));
         rect(x + 8, ry + 6, 28, 28, ins ? RGB(70, 160, 80) : RGB(60, 110, 220)); draw_str_s(x + 17, ry + 12, a->name[0] >= 'a' && a->name[0] <= 'z' ? (char[]){(char)(a->name[0] - 32), 0} : (char[]){a->name[0], 0}, C_LIGHT, 2);
         drawf(x + 44, ry + 5, C_BLACK, "%s", a->name); drawf(x + 44 + slen(a->name) * 8 + 8, ry + 5, C_DARK, "v%s", a->ver[0] ? a->ver : "?");
@@ -3427,16 +3649,16 @@ static void store_click(int rx, int ry) {
     int r = (ry - ST_TOP) / ST_ROW, i = st_scroll + r;
     if (r >= rows || i >= lg_n) return;
     st_sel = i;
-    int ry0 = ST_TOP + r * ST_ROW, ins = lg_installed(lg_apps[i].name) >= 0;
+    int ry0 = ST_TOP + r * ST_ROW, ins = lg_installed_any(lg_apps[i].name);
     if (inrect(rx, ry, lw - 206, ry0 + 10, 62, 22)) st_install(i);
     else if (ins && inrect(rx, ry, lw - 140, ry0 + 10, 62, 22)) {
-        int f = lg_installed(lg_apps[i].name); struct fref fr; memset(&fr, 0, sizeof fr);
-        fr.kind = 1; fr.cluster = (u32)f; fr.size = fsdir[f].size; kstrcpy(fr.name, fsdir[f].name, sizeof fr.name);
-        const char *err = lapp_run_fref(&fr);
+        struct fref fr; memset(&fr, 0, sizeof fr);
+        const char *err = lg_open_installed(lg_apps[i].name, &fr) ? lapp_run_fref(&fr) : "App is not installed";
         if (err) ksnprintf(st_msg, sizeof st_msg, "Cannot run: %s", err); else st_msg[0] = 0;
     } else if (ins && inrect(rx, ry, lw - 74, ry0 + 10, 62, 22)) {
         int f = lg_installed(lg_apps[i].name);
-        ksnprintf(st_msg, sizeof st_msg, fs_delete(f) < 0 ? "Disk write failed!" : "Removed %s.", lg_apps[i].name);
+        int r = f >= 0 ? fs_delete(f) : fat_delete_root_file(lg_apps[i].name);
+        ksnprintf(st_msg, sizeof st_msg, r < 0 ? "Disk write failed!" : "Removed %s.", lg_apps[i].name);
     }
 }
 static void store_key(int k) {

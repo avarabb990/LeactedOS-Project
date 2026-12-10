@@ -3,7 +3,7 @@ LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable 
 
 ## Run it make sure to run it in the releases folder
 ```
-qemu-system-i386 -cdrom leacteos-v28-classic.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
+qemu-system-i386 -cdrom leacteos-v29-depot.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
 ```
 Add `-drive file=disk.img,format=raw,if=ide` (up to four drives, shown as C: to F:) to give the File Manager something to browse. `-nic user,model=rtl8139` gives the OS a network card (the Realtek RTL8139 is the only one supported) for the Browser, `wget`, `ping` and `leact-get`.
 
@@ -155,7 +155,7 @@ The kernel's entry code overwrote the multiboot magic number, so the kernel neve
 ## v25: App Store
 * **Start menu > App Store** (or `store` in the Terminal): a window that lists the apps of the repository (the `repo/` folder of this project on GitHub by default, the same one `leact-get` uses) with name, version and description. Each app has an **Install** button (**Update** if it is already installed), **Run** and **Remove**. **Refresh** reloads the list. Up/Down, PgUp/PgDn, Enter (install) and R (refresh) work too.
 * Needs a network card (`-nic user,model=rtl8139`). If a repository disk is attached (see `leact-get repo`), the Store lists that instead. Installed apps are saved in LeactedFS as `NAME.LAPP`; the choice of repository is shared with `leact-get repo URL`.
-* To publish your own app: build it (`make -C sdk`), copy the `.lapp` into `repo/pkg/`, add a line to `repo/leact-repo.txt` (`name|pkg/file.lapp|version|description`, or run `python3 tools/mkrepo.py`) and push. Apps over 128 KB (such as DOOM) do not fit in LeactedFS, so they are not in the Store.
+* To publish your own app: build it (`make -C sdk`), copy the `.lapp` into `repo/pkg/`, add a line to `repo/leact-repo.txt` (`name|pkg/file.lapp|version|description`, or run `python3 tools/mkrepo.py`) and push. Apps up to 128 KB are saved in LeactedFS; larger packages up to 3 MB are saved in the root of the first FAT drive.
 
 ## v26 "Mousey": mouse capture for games
 From v26 every release has a **codename** next to its number: v26 is **"Mousey"** (shown in the boot splash, `about`, the About window and the first-boot README).
@@ -179,7 +179,11 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * **ClassiCube** (the free Minecraft Classic-style game, https://www.classicube.net) now builds as a LeactedOS big app: `sh sdk/classicube/build.sh` clones ClassiCube at the pinned commit (`sdk/classicube/classicube.pin`), applies `classicube.patch` (a new `PLAT_LEACTED` platform block), adds our platform layer (`Platform_Leacted.c`, `Window_Leacted.c`, `cc_app.c`) and links it with `ccrt.c` (64-bit division and a small libm on the x87 unit). Output: `sdk/out/classicube.lapp`, copied to `releases/classicube.lapp`.
 * It uses ClassiCube's own fixed-point software renderer (SoftFP, no floating point in the drawing) at 256x160, scaled up onto a 640x400 window, with its bundled free texture pack and a 64x64x64 generated singleplayer world. Click the window to capture the mouse; W A S D, Space, mouse look, left/right button break and place blocks, number keys and wheel pick blocks, Esc opens the pause menu and gives the mouse back. One game frame runs per desktop tick, so the rest of the OS stays responsive.
 * The kernel now switches the x87 floating point unit on at boot (apps may use floats now; the kernel itself still does not).
-* Not done yet: multiplayer (needs a socket API for apps and TLS), saving maps and options (needs a bigger app file API), sound. Over 128 KB, so it is not in the App Store: copy `classicube.lapp` onto a FAT disk like DOOM.
+* Not done yet: multiplayer (needs a socket API for apps and TLS), saving maps and options (needs a bigger app file API), sound. It is available in the App Store and installs to the root of the first FAT drive as a package up to 3 MB.
 * Install on the disk image: `python3 tools/mkfat.py` (see the DOOM section), open the drive, double-click `CLASSICU.LAPP`.
 * Test: `sh tests/run_all.sh` builds ClassiCube too when you set `CLASSICUBE=1` (needs network the first time) and runs `tests/run32.c` scenario "ClassiCube" (look, walk, jump, break/place, hostile mouse values).
+
+## v29 "Depot": larger App Store packages
+* The App Store and `leact-get` now download packages up to **3 MB**. Small apps remain in LeactedFS; larger apps are saved to the first attached FAT drive.
+* The repository includes DOOM and ClassiCube. DOOM still needs a WAD on the FAT drive; ClassiCube is bundled for offline singleplayer.
 
