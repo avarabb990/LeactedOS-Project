@@ -2,15 +2,18 @@
 
 You are continuing work on **LeactedOS XP**, a hobby operating system (freestanding 32-bit x86, one big `kernel.c`, apps in the `.lapp` format). The owner (avarabb990) tests on real QEMU. Read `README.md` and `BUILDING.md` first. Be careful, test everything, and do not break what already works.
 
-## Current state (v28 "Classic")
-* Every release has a codename: v26 Mousey, v27 Blocky, v28 Classic. Keep the name "LeactedOS"; next release gets a new codename (set `OS_VERSION` / `OS_CODENAME` in `kernel.c`, files `releases/leacteos-vNN-codename.bin/.iso`).
+## Current state (v30 "Archive")
+* Every release has a codename. Keep the name "LeactedOS"; the next release needs a new codename (set `OS_VERSION` / `OS_CODENAME` in `kernel.c`, files `releases/leacteos-vNN-codename.bin/.iso`).
 * **Leacted3D** (`sdk/leacted3d.h`): our own integer software 3D renderer. Demo: `sdk/apps/l3dblocks.c` ("Leacted3D Blocks"). Tests: `tests/l3d_test.c`.
-* **ClassiCube port** (`sdk/classicube/`): runs offline singleplayer, fixed-point software renderer (ClassiCube's own SoftFP backend, not Leacted3D), 256x160 scaled to a 640x400 window; the owner reported about 1 fps with the first float-based SoftGPU build under QEMU, so SoftFP was switched in, one game frame per `EV_TICK`. Build: `sh sdk/classicube/build.sh` (clones ClassiCube at the commit in `classicube.pin`, applies `classicube.patch`, copies our platform files in). Output `sdk/out/classicube.lapp` and `releases/classicube.lapp`.
-  * `Platform_Leacted.c`: heap allocator, timing from `api->ticks()` (100 Hz), fake file system (every file call fails, making a folder "succeeds"), `Leacted_Setup()` / `Leacted_Frame()`.
+* **ClassiCube port** (`sdk/classicube/`): runs offline singleplayer, fixed-point software renderer (ClassiCube's own SoftFP backend, not Leacted3D), 256x160 scaled to a 640x400 window; one game frame per `EV_TICK`. Build: `sh sdk/classicube/build.sh` (clones the pinned ClassiCube commit, applies `classicube.patch`, copies our platform files in). Output `sdk/out/classicube.lapp`; the App Store copy is `repo/pkg/classicube.lapp`.
+  * `Platform_Leacted.c`: heap allocator, timing from `api->ticks()` (100 Hz), and FAT-backed file/directory access in `CLASSIC/`; options, texture packs, and world data persist on the FAT disk. `Leacted_Setup()` / `Leacted_Frame()`.
+  * ClassiCube now requires app API 4. Existing v29 installations need the v30 kernel before installing the updated `classicube` App Store package.
   * `Window_Leacted.c`: scancode to key mapping via `key_held`, mouse capture via the API 3 calls, framebuffer handed to `cc_app.c`.
   * `cc_app.c`: the `LAPP_MAIN` event handler (EV_TICK runs a frame, EV_DRAW blits).
   * `ccrt.c`: 64-bit division helpers and a tiny libm using x87 instructions. The kernel turns the x87 unit on at boot (`kernel.c`, search for `fninit`).
-* Verified only in the pretend-API test harness (`tests/run32.c`, scenario "ClassiCube"). **It has not yet been run on real QEMU. Ask the owner to try it before building on it.**
+* FAT operations are covered by the host integration tests and ClassiCube builds/runs in the pretend-API harness (`tests/run32.c`). **The new storage behavior has not yet been tested on real QEMU.**
+* Release files: `releases/leacteos-v30-archive.bin` and `releases/leacteos-v30-archive.iso`.
+* **v31 experimental Linux VM work has started.** The `vmprobe` terminal command reports CPU vendor and whether VMX/SVM and a hypervisor are exposed through CPUID; it does not test VM launch or nested virtualization. No VM engine or Settings installer exists yet. The kernel currently has no paging or virtualization support, so prove a guest can boot before building the UI.
 
 ## Hard rules
 * Apps run on the kernel stack (256 KB), one big app at a time (12 MB image + bss), no preemption, drawing is only allowed inside `EV_DRAW`.
@@ -21,11 +24,10 @@ You are continuing work on **LeactedOS XP**, a hobby operating system (freestand
 * Never ask the owner to paste secrets (API keys) in chat.
 
 ## Next steps, in order
-1. **Real-QEMU check** of `releases/classicube.lapp`: copy it to a FAT disk (see the DOOM section of the README, `tools/mkfat.py`), open it, click the window. Fix anything that differs from the harness (speed, keys, mouse capture, wheel). Report the fps number shown in-game (top-left).
+1. **Real-QEMU check**: boot the rebuilt kernel with a FAT disk, open ClassiCube, change options, browse texture packs, and save/reload a world. Confirm the `CLASSIC/` folder and files appear on the FAT disk.
 2. **Speed**: if it is slow, try 256x160 (`LC_FB_W/LC_FB_H` in `Window_Leacted.c`, and the 2x scale in `Leacted_Pointer`/`cc_app.c`), smaller view distance (`DEFAULT_VIEWDIST` in the patch), or fixed-point ideas.
-3. **Saving**: give apps a file API (new `LAPP_API_VERSION 4` in `sdk/leact.h`: open/read/write/close on LeactedFS and FAT, files bigger than 4 KB). Then implement the `File_*` and `Directory_*` functions in `Platform_Leacted.c` so options and maps persist.
-4. **Networking for ClassiCube**: the kernel has TCP and TLS. Add socket calls to the app API (API v4/v5: connect, send, recv, close, non-blocking, DNS), implement the socket functions in `Platform_Leacted.c`, undefine `CC_NO_SOCKETS`, enable `CC_BUILD_NETWORKING`, add the HTTP/TLS client bits ClassiCube needs (see `Http.c`, `SSL.c`; the console ports use `CC_NET_BACKEND_BUILTIN`). First goal: join a classic server over plain TCP (`mc://` args), then the texture pack download.
-5. **Sound** (optional), a main-menu entry in the app so the player can pick singleplayer/multiplayer, and adding the ClassiCube build to `tests/run_all.sh` by default.
+3. **Networking for ClassiCube**: the kernel has TCP and TLS. Add socket calls to the app API (next API version: connect, send, recv, close, non-blocking, DNS), implement socket functions in `Platform_Leacted.c`, enable `CC_BUILD_NETWORKING`, and add the HTTP/TLS client bits ClassiCube needs. First goal: join a classic server over plain TCP (`mc://` args), then texture-pack downloads.
+4. **Sound** (optional), a main-menu entry in the app so the player can pick singleplayer/multiplayer, and adding the ClassiCube build to `tests/run_all.sh` by default.
 
 ## Working style
 Small, tested steps; run the tests before every commit; explain results to the owner in plain words. If something cannot be tested here (QEMU is not available in the sandbox), say so clearly and ask the owner to test.

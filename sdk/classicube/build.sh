@@ -33,4 +33,4 @@ gcc $CFLAGS -c "$here/cc_app.c" -o out/cc_app.o
 gcc $CFLAGS -c "$here/ccrt.c" -o out/ccrt.o
 gcc $CFLAGS -c "$root/sdk/leact_rt.c" -o out/leact_rt.o
 ld -m elf_i386 --no-warn-rwx-segments -nostdlib -q -T "$root/sdk/app.ld" out/*.o -o out/classicube.elf
-python3 "$root/tools/mkapp.py" out/classicube.elf -o "$root/sdk/out/classicube.lapp" --name "ClassiCube" --size 640x400 --big --api 3
+python3 "$root/tools/mkapp.py" out/classicube.elf -o "$root/sdk/out/classicube.lapp" --name "ClassiCube" --size 640x400 --big --api 4

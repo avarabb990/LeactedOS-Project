@@ -15,7 +15,7 @@ diff --git a/src/Core.h b/src/Core.h
 index 56ffbee..a78e2f3 100644
 --- a/src/Core.h
 +++ b/src/Core.h
-@@ -643,6 +643,21 @@ typedef cc_uint8  cc_bool;
+@@ -643,6 +643,20 @@ typedef cc_uint8  cc_bool;
  	#undef  CC_BUILD_ADVLIGHTING
  	#undef  CC_BUILD_FILESYSTEM
  	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
@@ -31,7 +31,6 @@ index 56ffbee..a78e2f3 100644
 +	#define CC_BUILD_MAXSTACK (128 * 1024)
 +	#undef  CC_BUILD_RESOURCES
 +	#undef  CC_BUILD_NETWORKING
-+	#undef  CC_BUILD_FILESYSTEM
 +	#define DEFAULT_GFX_BACKEND CC_GFX_BACKEND_SOFTFP
 +	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
  #elif defined PLAT_32X

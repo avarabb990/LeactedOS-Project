@@ -140,6 +140,35 @@ int main(void) {
     os_init(0x2BADB002, (u32[]){ 1, 639, 261120 });
     assert(drv[0].type == DT_EMPTY && drv[1].type == DT_FAT && drv[1].fatbits == 16);
     assert(drv[2].type == DT_FAT && drv[2].fatbits == 32 && drv[3].type == DT_FAT && drv[3].fatbits == 12);
+    {
+        struct fatvol v; struct dent folder, file, got;         u32 size; int isdir;
+        const char body[] = "FAT nested write/read round trip";
+        assert(fat_mount(2, &v));
+        assert(fat_make_dir(&v, 0, "Test Folder", &folder));
+        assert(fat_store_file(&v, folder.cluster, "Mixed Case.txt", body, sizeof(body) - 1));
+        assert(fat_find_entry(&v, 0, "test folder", &got) && got.isdir);
+        assert(fat_find_entry(&v, got.cluster, "MIXED CASE.TXT", &file) && file.size == sizeof(body) - 1);
+        assert(xapi.storage_mkdir("CLASSIC") == 0);
+        assert(xapi.storage_mkdir("CLASSIC/texpacks") == 0);
+        assert(xapi.storage_write("CLASSIC/options.txt", body, sizeof(body) - 1) == 0);
+        assert(xapi.storage_info("CLASSIC/options.txt", &size, &isdir) == 0 && size == sizeof(body) - 1 && !isdir);
+        char readback[sizeof(body)] = {0};
+        assert(xapi.storage_read("CLASSIC/options.txt", 5, readback, sizeof(body) - 6) == sizeof(body) - 6);
+        assert(!memcmp(readback, body + 5, sizeof(body) - 6));
+        const char update[] = "updated options";
+        assert(xapi.storage_write("CLASSIC/options.txt", update, sizeof(update) - 1) == 0);
+        memset(readback, 0, sizeof(readback));
+        assert(xapi.storage_read("CLASSIC/options.txt", 0, readback, sizeof(readback)) == sizeof(update) - 1);
+        assert(!memcmp(readback, update, sizeof(update) - 1));
+        char item[44]; assert(xapi.storage_list("CLASSIC", 0, item, sizeof(item), &isdir) == 1 && !strcmp(item, "texpacks") && isdir);
+        assert(xapi.storage_read("../options.txt", 0, readback, sizeof(readback)) < 0);
+        assert(xapi.storage_read("CLASSIC/options.txt", 0, readback, LAPP_BIG_FILE + 1) < 0);
+        assert(xapi.storage_write("CLASSIC/options.txt", body, LAPP_BIG_FILE + 1) < 0);
+        assert(xapi.storage_delete("CLASSIC") == 0);
+        assert(fat_find_entry(&v, 0, "Test Folder", &folder));
+        assert(fat_remove_entry(&v, 0, &folder));
+        assert(!fat_find_entry(&v, 0, "Test Folder", NULL));
+    }
     assert(!fs_on_disk && fs_drive == -1);
     assert(wins[A_TERM].open);
     cmd("help");
@@ -431,8 +460,16 @@ int main(void) {
     int before = fm_n; click(fx + fm_btn_x(3) + 8, CH(A_FILES) + fy - 22 + 5); assert(fm_n == before + 1 && wins[A_NOTE].open);
     close_app(A_NOTE);
     fm_sel = find_ent("NEW1.TXT"); click(fx + fm_btn_x(2) + 8, CH(A_FILES) + fy - 22 + 5); assert(find_ent("NEW1.TXT") < 0);
-    /* unformatted/empty & delete refusal on FAT */
-    click(fx + 20, fy + 34 + 2 * 36 + 10); fm_sel = 0; fm_delete(); assert(!strncmp(fm_msg, "Only LeactedFS", 14));
+    /* FAT folders with contents require a second delete confirmation */
+    click(fx + 20, fy + 34 + 2 * 36 + 10); fm_sel = find_ent("Documents"); assert(fm_sel >= 0);
+    fm_delete(); assert(strstr(fm_msg, "Press Delete again"));
+    fm_newdir(); assert(find_ent("New folder") >= 0);
+    fm_sel = find_ent("New folder"); fm_open_sel(); assert(fm_depth == 1);
+    fm_new(); assert(find_ent("NEW1.TXT") >= 0);
+    fm_sel = find_ent("NEW1.TXT"); fm_clip(1);
+    fm_up(); fm_paste(); assert(find_ent("NEW1.TXT") >= 0);
+    fm_sel = find_ent("NEW1.TXT"); fm_delete(); assert(find_ent("NEW1.TXT") < 0);
+    fm_sel = find_ent("New folder"); fm_delete(); assert(find_ent("New folder") < 0);
     frame_out("t25_files_fat32_msg.ppm");
 
     /* installer lists all drives and can target another one */
@@ -1330,6 +1367,7 @@ int main(void) {
     au_vol = 33; au_mute = 1; au_chime = 0; settings_save(); au_vol = 70; au_mute = 0; au_chime = 1; settings_load(); assert(au_vol == 33 && au_mute == 1 && au_chime == 0);
     au_vol = 70; au_mute = 0; au_chime = 1; settings_save();
     /* terminal commands */
+    tclear(); cmd("vmprobe"); assert(term_has("CPU virtualization capability probe") && term_has("VMX:") && term_has("Hypervisor:") && term_has("nested virtualization"));
     tclear(); cmd("volume 40"); assert(au_vol == 40 && term_has("Volume 40%")); cmd("mute"); assert(au_mute); cmd("unmute"); assert(!au_mute); cmd("volume 70");
     tclear(); cmd("beep 99999"); assert(term_has("Usage: beep") && !snd_busy());
     tclear(); cmd("beep 880 100"); assert(snd_busy()); snd_stop();

@@ -15,7 +15,7 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  3
+#define LAPP_API_VERSION  4
 #define LAPP_HDR_SIZE     64
 #define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
@@ -129,6 +129,14 @@ struct leact_api {
     void (*mouse_rel)(int *dx, int *dy);
     int  (*mouse_buttons)(void);       /* bit 0 left, bit 1 right, bit 2 middle: held right now */
     int  (*mouse_wheel)(void);         /* notches since the last call, > 0 = scrolled up (needs a wheel mouse) */
+
+    /* ---- API version 4 (FAT-backed app storage; paths are relative) ---- */
+    int      (*storage_info)(const char *path, uint32_t *size, int *is_dir); /* 0 found, -1 missing/error */
+    int      (*storage_read)(const char *path, uint32_t offset, void *buf, uint32_t len); /* bytes read */
+    int      (*storage_write)(const char *path, const void *buf, uint32_t len); /* replace file, 0 ok */
+    int      (*storage_delete)(const char *path); /* 0 ok, -1 */
+    int      (*storage_mkdir)(const char *path);  /* create directory, 0 ok */
+    int      (*storage_list)(const char *path, uint32_t index, char *name, uint32_t max, int *is_dir); /* 1 entry, 0 end, -1 error */
 };
 
 /* Every app defines exactly one entry point with this macro. */

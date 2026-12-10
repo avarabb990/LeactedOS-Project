@@ -13,8 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
-#define OS_VERSION  "v29"        /* every release has a number and a codename */
-#define OS_CODENAME "Depot"
+#define OS_VERSION  "v30"        /* every release has a number and a codename */
+#define OS_CODENAME "Archive"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;
@@ -824,13 +824,13 @@ static int ata_write(int d, u32 lba, int count, const void *buf) {
 }
 
 /* ------------------------------------------------------------------ */
-/* FAT12 / FAT16 / FAT32 (read only, 512-byte sectors, long names)     */
+/* FAT12 / FAT16 / FAT32 (512-byte sectors, long names)                */
 /* ------------------------------------------------------------------ */
 struct fatvol {
     int drive, type;                              /* type: 12, 16 or 32 */
     u32 base, spc, nfats, fat_lba, fatsz, root_lba, root_sectors, root_cluster, data_lba, clusters;
 };
-struct dent { char name[44]; u32 size; u32 cluster; u8 isdir; };
+struct dent { char name[44]; u32 size; u32 cluster; u32 lba; u16 off; u8 isdir, lfn_count; };
 #define MAX_DENT 200
 
 static u8 fat_cache[512]; static int fat_cache_drive = -1; static u32 fat_cache_lba;
@@ -900,8 +900,7 @@ static u32 fat_next(const struct fatvol *v, u32 c) {
 }
 static int fat_dir_sector(const struct fatvol *v, u32 cluster, u32 idx, u8 *buf);
 static int fat_readdir(const struct fatvol *v, u32 cluster, struct dent *out, int max);
-/* FAT write helpers used by App Store installs. Packages stay in the root
- * folder of the first FAT drive; only 8.3 names are needed there. */
+/* FAT write helpers used by App Store installs and the general file API. */
 static u32 fat_eoc(const struct fatvol *v) { return v->type == 12 ? 0xFF8 : v->type == 16 ? 0xFFF8 : 0x0FFFFFF8; }
 static int fat_get_entry(const struct fatvol *v, u32 c, u32 *val) {
     u32 off = v->type == 12 ? c + c / 2 : v->type == 16 ? c * 2 : c * 4;
@@ -943,7 +942,7 @@ static int fat_free_chain(const struct fatvol *v, u32 c) {
         u32 n = 0;
         if (!fat_get_entry(v, c, &n)) return 0;
         if (!fat_set_entry(v, c, 0)) return 0;
-        c = n;
+        c = n >= 2 && n < fat_eoc(v) && n < v->clusters + 2 ? n : 0;
     }
     return 1;
 }
@@ -959,6 +958,7 @@ static u32 fat_alloc_chain(const struct fatvol *v, u32 count) {
     }
     return count ? 0 : first;
 }
+static int fat_dir_lba(const struct fatvol *v, u32 cluster, u32 idx, u32 *lba);
 static int fat_short_name(char *out, const char *name) {
     int i, p = 0;
     memset(out, ' ', 11);
@@ -1086,18 +1086,21 @@ static int fat_dir_sector(const struct fatvol *v, u32 cluster, u32 idx, u8 *buf)
 }
 static int fat_readdir(const struct fatvol *v, u32 cluster, struct dent *out, int max) {
     static const u8 lpos[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
-    u8 s[512]; int n = 0, lfn_ok = 0; u8 lfn_chk = 0; char lfn[64];
+    u8 s[512]; int n = 0, lfn_ok = 0, lfn_count = 0; u8 lfn_chk = 0; char lfn[64];
     for (u32 idx = 0; idx < 100000; idx++) {
         if (!fat_dir_sector(v, cluster, idx, s)) break;
+        u32 dir_lba;
+        if (!fat_dir_lba(v, cluster, idx, &dir_lba)) break;
         for (int o = 0; o < 512; o += 32) {
             const u8 *e = s + o;
             if (e[0] == 0) return n;
-            if (e[0] == 0xE5) { lfn_ok = 0; continue; }
+            if (e[0] == 0xE5) { lfn_ok = 0; lfn_count = 0; continue; }
             u8 attr = e[11];
             if (attr == 0x0F) {                   /* long-name fragment */
                 u8 seq = e[0]; int ord = seq & 0x1F;
-                if (seq & 0x40) { memset(lfn, 0, sizeof lfn); lfn_ok = 1; lfn_chk = e[13]; }
+                if (seq & 0x40) { memset(lfn, 0, sizeof lfn); lfn_ok = 1; lfn_count = 0; lfn_chk = e[13]; }
                 if (!lfn_ok || ord < 1) continue;
+                lfn_count++;
                 for (int k = 0; k < 13; k++) {
                     u32 cp = rd16(e + lpos[k]);
                     int at = (ord - 1) * 13 + k;
@@ -1105,7 +1108,7 @@ static int fat_readdir(const struct fatvol *v, u32 cluster, struct dent *out, in
                 }
                 continue;
             }
-            if (attr & 0x08) { lfn_ok = 0; continue; }    /* volume label */
+            if (attr & 0x08) { lfn_ok = 0; lfn_count = 0; continue; }    /* volume label */
             char nm[16]; int p = 0;
             for (int i = 0; i < 8 && e[i] != ' '; i++) {
                 char c = e[i]; if (i == 0 && (u8)c == 0x05) c = '?';
@@ -1123,11 +1126,15 @@ static int fat_readdir(const struct fatvol *v, u32 cluster, struct dent *out, in
             if (!kstrcmp(nm, ".") || !kstrcmp(nm, "..")) continue;
             if (n >= max) return n;
             struct dent *d = &out[n++];
+            memset(d, 0, sizeof *d);
             kstrcpy(d->name, use_lfn ? lfn : nm, sizeof d->name);
             d->size = rd32(e + 28);
             d->cluster = ((u32)rd16(e + 20) << 16) | rd16(e + 26);
             if (v->type != 32) d->cluster &= 0xFFFF;
             d->isdir = (attr & 0x10) ? 1 : 0;
+            d->lba = dir_lba; d->off = (u16)o;
+            d->lfn_count = use_lfn ? (u8)lfn_count : 0;
+            lfn_count = 0;
         }
     }
     return n;
@@ -1144,6 +1151,384 @@ static u32 fat_read_file(const struct fatvol *v, u32 cluster, u32 size, u8 *buf,
         cluster = fat_next(v, cluster);
     }
     return got;
+}
+static int fat_dir_lba(const struct fatvol *v, u32 cluster, u32 idx, u32 *lba) {
+    if (!cluster && v->type != 32) {
+        if (idx >= v->root_sectors) return 0;
+        *lba = v->root_lba + idx;
+        return 1;
+    }
+    if (!cluster) cluster = v->root_cluster;
+    u32 c = cluster, hops = idx / v->spc;
+    while (hops--) { c = fat_next(v, c); if (!c) return 0; }
+    *lba = v->data_lba + (c - 2) * v->spc + idx % v->spc;
+    return 1;
+}
+static int fat_zero_cluster(const struct fatvol *v, u32 c) {
+    u8 zero[512]; memset(zero, 0, sizeof zero);
+    u32 lba = v->data_lba + (c - 2) * v->spc;
+    for (u32 i = 0; i < v->spc; i++) if (!ata_write(v->drive, lba + i, 1, zero)) return 0;
+    return 1;
+}
+static int fat_dir_lba_grow(const struct fatvol *v, u32 cluster, u32 idx, int grow, u32 *lba) {
+    if (!cluster && v->type != 32) return fat_dir_lba(v, cluster, idx, lba);
+    if (!cluster) cluster = v->root_cluster;
+    u32 c = cluster, hops = idx / v->spc;
+    while (hops--) {
+        u32 next = fat_next(v, c);
+        if (!next && grow) {
+            next = fat_alloc_chain(v, 1);
+            if (!next || !fat_set_entry(v, c, next) || !fat_zero_cluster(v, next)) return 0;
+        }
+        if (!next) return 0;
+        c = next;
+    }
+    *lba = v->data_lba + (c - 2) * v->spc + idx % v->spc;
+    return 1;
+}
+static int fat_dir_slot(const struct fatvol *v, u32 dir, u32 slot, int grow, u32 *lba, u32 *off) {
+    if (!fat_dir_lba_grow(v, dir, slot / 16, grow, lba)) return 0;
+    *off = (slot % 16) * 32;
+    return 1;
+}
+static int fat_read_slot(const struct fatvol *v, u32 dir, u32 slot, u8 out[32]) {
+    u32 lba, off; u8 s[512];
+    if (!fat_dir_slot(v, dir, slot, 0, &lba, &off) || !ata_read(v->drive, lba, 1, s)) return 0;
+    memcpy(out, s + off, 32);
+    return 1;
+}
+static int fat_write_slot(const struct fatvol *v, u32 dir, u32 slot, const u8 in[32], int grow) {
+    u32 lba, off; u8 s[512];
+    if (!fat_dir_slot(v, dir, slot, grow, &lba, &off) || !ata_read(v->drive, lba, 1, s)) return 0;
+    memcpy(s + off, in, 32);
+    return ata_write(v->drive, lba, 1, s);
+}
+static int fat_ieq(const char *a, const char *b) {
+    while (*a && *b && klower(*a) == klower(*b)) { a++; b++; }
+    return !*a && !*b;
+}
+static int fat_find_entry(const struct fatvol *v, u32 dir, const char *name, struct dent *out) {
+    struct dent ents[MAX_DENT];
+    int n = fat_readdir(v, dir, ents, MAX_DENT);
+    for (int i = 0; i < n; i++) if (fat_ieq(ents[i].name, name)) {
+        if (out) *out = ents[i];
+        return 1;
+    }
+    return 0;
+}
+static int fat_path_parent(const struct fatvol *v, const char *path, u32 *parent, char name[44], struct dent *found) {
+    u32 dir = 0;
+    const char *p = path;
+    int components = 0;
+    if (!p || !*p || *p == '/' || *p == '\\') return 0;
+    for (;;) {
+        char comp[44]; int n = 0;
+        while (*p && *p != '/' && *p != '\\') {
+            if (n >= (int)sizeof(comp) - 1 || *p == ':') return 0;
+            comp[n++] = *p++;
+        }
+        comp[n] = 0;
+        if (!n || !kstrcmp(comp, ".") || !kstrcmp(comp, "..")) return 0;
+        components++;
+        if (!*p) {
+            kstrcpy(name, comp, 44);
+            *parent = dir;
+            return fat_find_entry(v, dir, comp, found);
+        }
+        p++;
+        struct dent d;
+        if (!fat_find_entry(v, dir, comp, &d) || !d.isdir) return 0;
+        dir = d.cluster;
+        if (components > 16) return 0;
+    }
+}
+static int fat_alias_used(const struct fatvol *v, u32 dir, const char alias[11]) {
+    u8 s[512];
+    for (u32 idx = 0; idx < 100000; idx++) {
+        u32 lba;
+        if (!fat_dir_lba(v, dir, idx, &lba) || !ata_read(v->drive, lba, 1, s)) return 0;
+        for (u32 off = 0; off < 512; off += 32) {
+            u8 *e = s + off;
+            if (!e[0]) return 0;
+            if (e[0] != 0xE5 && e[11] != 0x0F && !memcmp(e, alias, 11)) return 1;
+        }
+    }
+    return 0;
+}
+static int fat_make_alias(const struct fatvol *v, u32 dir, const char *name, char alias[11]) {
+    char base[7], ext[4]; int bn = 0, en = 0, dot = -1, len = slen(name);
+    for (int i = 0; i < len; i++) if (name[i] == '.') dot = i;
+    memset(alias, ' ', 11);
+    for (int i = 0; i < len && (dot < 0 || i < dot); i++) {
+        char c = kupper(name[i]);
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { if (bn < 6) base[bn++] = c; }
+    }
+    if (dot >= 0) for (int i = dot + 1; i < len; i++) {
+        char c = kupper(name[i]);
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { if (en < 3) ext[en++] = c; }
+    }
+    if (!bn) base[bn++] = 'F', base[bn++] = 'I', base[bn++] = 'L', base[bn++] = 'E';
+    for (int i = 0; i < en; i++) alias[8 + i] = ext[i];
+    for (int seq = 1; seq <= 999; seq++) {
+        char digits[4]; int dn = 0, x = seq;
+        do { digits[dn++] = (char)('0' + x % 10); x /= 10; } while (x);
+        int stem = 7 - dn;
+        memset(alias, ' ', 8);
+        for (int i = 0; i < bn && i < stem; i++) alias[i] = base[i];
+        alias[stem] = '~';
+        for (int i = 0; i < dn; i++) alias[stem + 1 + i] = digits[dn - i - 1];
+        for (int i = 0; i < en; i++) alias[8 + i] = ext[i];
+        if (!fat_alias_used(v, dir, alias)) return 1;
+    }
+    return 0;
+}
+static int fat_find_free_run(const struct fatvol *v, u32 dir, u32 need, u32 *first) {
+    u32 run = 0, start = 0; int end = 0;
+    u8 s[512];
+    for (u32 idx = 0; idx < 100000; idx++) {
+        u32 lba;
+        if (!fat_dir_lba_grow(v, dir, idx, 1, &lba)) return 0;
+        if (!ata_read(v->drive, lba, 1, s)) return 0;
+        for (u32 off = 0; off < 512; off += 32) {
+            u32 slot = idx * 16 + off / 32;
+            u8 first_byte = s[off];
+            if (end || first_byte == 0 || first_byte == 0xE5) {
+                if (!run) start = slot;
+                if (++run == need) { *first = start; return 1; }
+                if (!first_byte) end = 1;
+            } else run = 0;
+        }
+    }
+    return 0;
+}
+static u8 fat_alias_checksum(const char alias[11]) {
+    u8 sum = 0;
+    for (int i = 0; i < 11; i++) sum = (u8)(((sum & 1) << 7) + (sum >> 1) + (u8)alias[i]);
+    return sum;
+}
+static int fat_add_entry(const struct fatvol *v, u32 dir, const char *name, u32 first, u32 size, int isdir, struct dent *out) {
+    static const u8 pos[13] = { 1,3,5,7,9,14,16,18,20,22,24,28,30 };
+    int len = slen(name);
+    if (!len || len > 42) return 0;
+    int lfns = (len + 1 + 12) / 13;
+    u32 slot;
+    char alias[11];
+    if (!fat_make_alias(v, dir, name, alias) || !fat_find_free_run(v, dir, (u32)lfns + 1, &slot)) return 0;
+    u8 sum = fat_alias_checksum(alias);
+    for (int ord = lfns; ord >= 1; ord--) {
+        u8 e[32]; memset(e, 0xFF, sizeof e);
+        e[0] = (u8)(ord | (ord == lfns ? 0x40 : 0));
+        e[11] = 0x0F; e[12] = 0; e[13] = sum; e[26] = e[27] = 0;
+        for (int k = 0; k < 13; k++) {
+            int at = (ord - 1) * 13 + k;
+            u16 ch = at < len ? (u8)name[at] : at == len ? 0 : 0xFFFF;
+            e[pos[k]] = (u8)ch; e[pos[k] + 1] = (u8)(ch >> 8);
+        }
+        if (!fat_write_slot(v, dir, slot++, e, 1)) return 0;
+    }
+    u8 e[32]; memset(e, 0, sizeof e);
+    memcpy(e, alias, 11); e[11] = isdir ? 0x10 : 0x20;
+    e[26] = (u8)first; e[27] = (u8)(first >> 8);
+    e[20] = (u8)(first >> 16); e[21] = (u8)(first >> 24);
+    e[28] = (u8)size; e[29] = (u8)(size >> 8); e[30] = (u8)(size >> 16); e[31] = (u8)(size >> 24);
+    if (!fat_write_slot(v, dir, slot, e, 1)) return 0;
+    if (out) {
+        memset(out, 0, sizeof *out);
+        kstrcpy(out->name, name, sizeof out->name);
+        out->cluster = first; out->size = size; out->isdir = (u8)isdir;
+        u32 lba, off;
+        if (fat_dir_slot(v, dir, slot, 0, &lba, &off)) { out->lba = lba; out->off = (u16)off; out->lfn_count = (u8)lfns; }
+    }
+    return 1;
+}
+static int fat_store_file(const struct fatvol *v, u32 dir, const char *name, const void *data, u32 len) {
+    struct dent old; int exists = fat_find_entry(v, dir, name, &old);
+    if (exists && old.isdir) return 0;
+    u32 csz = v->spc * 512, count = (len + csz - 1) / csz;
+    u32 first = count ? fat_alloc_chain(v, count) : 0;
+    if (count && !first) return 0;
+    const u8 *src = data; u32 c = first, at = 0, guard = count + 1;
+    while (at < len && c >= 2 && guard--) {
+        u32 base = v->data_lba + (c - 2) * v->spc;
+        for (u32 sec = 0; sec < v->spc && at < len; sec++) {
+            u8 buf[512]; u32 n = len - at < 512 ? len - at : 512;
+            memcpy(buf, src + at, n); if (n < 512) memset(buf + n, 0, 512 - n);
+            if (!ata_write(v->drive, base + sec, 1, buf)) { if (first) fat_free_chain(v, first); return 0; }
+            at += n;
+        }
+        c = fat_next(v, c);
+    }
+    if (at != len) { if (first) fat_free_chain(v, first); return 0; }
+    if (exists) {
+        u8 s[512], *e;
+        if (!ata_read(v->drive, old.lba, 1, s)) { if (first) fat_free_chain(v, first); return 0; }
+        e = s + old.off;
+        e[26] = (u8)first; e[27] = (u8)(first >> 8); e[20] = (u8)(first >> 16); e[21] = (u8)(first >> 24);
+        e[28] = (u8)len; e[29] = (u8)(len >> 8); e[30] = (u8)(len >> 16); e[31] = (u8)(len >> 24);
+        if (!ata_write(v->drive, old.lba, 1, s)) { if (first) fat_free_chain(v, first); return 0; }
+        if (old.cluster) fat_free_chain(v, old.cluster);
+        return 1;
+    }
+    if (!fat_add_entry(v, dir, name, first, len, 0, NULL)) { if (first) fat_free_chain(v, first); return 0; }
+    return 1;
+}
+static int fat_copy_file(const struct fatvol *srcv, const struct dent *src, const struct fatvol *dstv, u32 dir, const char *name) {
+    struct dent old; int exists = fat_find_entry(dstv, dir, name, &old);
+    if (exists && old.isdir) return 0;
+    u32 dcsz = dstv->spc * 512, count = (src->size + dcsz - 1) / dcsz;
+    u32 first = count ? fat_alloc_chain(dstv, count) : 0;
+    if (count && !first) return 0;
+    u32 sc = src->cluster, dc = first, at = 0, ssec = 0, guard = count + 1;
+    u8 buf[512];
+    while (at < src->size && dc >= 2 && guard--) {
+        u32 base = dstv->data_lba + (dc - 2) * dstv->spc;
+        for (u32 sec = 0; sec < dstv->spc && at < src->size; sec++) {
+            u32 n = src->size - at < 512 ? src->size - at : 512;
+            if (sc < 2 || !ata_read(srcv->drive, srcv->data_lba + (sc - 2) * srcv->spc + ssec, 1, buf)) {
+                if (first) fat_free_chain(dstv, first);
+                return 0;
+            }
+            if (n < 512) memset(buf + n, 0, 512 - n);
+            if (!ata_write(dstv->drive, base + sec, 1, buf)) {
+                if (first) fat_free_chain(dstv, first);
+                return 0;
+            }
+            at += n;
+            if (++ssec == srcv->spc) { ssec = 0; sc = fat_next(srcv, sc); }
+        }
+        dc = fat_next(dstv, dc);
+    }
+    if (at != src->size) { if (first) fat_free_chain(dstv, first); return 0; }
+    if (exists) {
+        u8 s[512];
+        if (!ata_read(dstv->drive, old.lba, 1, s)) { if (first) fat_free_chain(dstv, first); return 0; }
+        u8 *e = s + old.off;
+        e[26] = (u8)first; e[27] = (u8)(first >> 8); e[20] = (u8)(first >> 16); e[21] = (u8)(first >> 24);
+        e[28] = (u8)src->size; e[29] = (u8)(src->size >> 8); e[30] = (u8)(src->size >> 16); e[31] = (u8)(src->size >> 24);
+        if (!ata_write(dstv->drive, old.lba, 1, s)) { if (first) fat_free_chain(dstv, first); return 0; }
+        if (old.cluster) fat_free_chain(dstv, old.cluster);
+        return 1;
+    }
+    if (!fat_add_entry(dstv, dir, name, first, src->size, 0, NULL)) { if (first) fat_free_chain(dstv, first); return 0; }
+    return 1;
+}
+static int fat_make_dir(const struct fatvol *v, u32 parent, const char *name, struct dent *out) {
+    struct dent exists;
+    if (fat_find_entry(v, parent, name, &exists)) return exists.isdir;
+    u32 first = fat_alloc_chain(v, 1);
+    if (!first || !fat_zero_cluster(v, first)) return 0;
+    u8 sector[512]; memset(sector, 0, sizeof sector);
+    u8 *dot = sector;
+    memcpy(dot, ".          ", 11); dot[11] = 0x10; dot[26] = (u8)first; dot[27] = (u8)(first >> 8);
+    dot[20] = (u8)(first >> 16); dot[21] = (u8)(first >> 24);
+    dot += 32; memset(dot, 0, 32); memcpy(dot, "..         ", 11); dot[11] = 0x10;
+    u32 up = parent ? parent : (v->type == 32 ? 0 : 0);
+    dot[26] = (u8)up; dot[27] = (u8)(up >> 8); dot[20] = (u8)(up >> 16); dot[21] = (u8)(up >> 24);
+    if (!ata_write(v->drive, v->data_lba + (first - 2) * v->spc, 1, sector)) { fat_free_chain(v, first); return 0; }
+    if (!fat_add_entry(v, parent, name, first, 0, 1, out)) { fat_free_chain(v, first); return 0; }
+    return 1;
+}
+static int fat_remove_entry_depth(const struct fatvol *v, u32 parent, const struct dent *d, int depth) {
+    if (depth > 32) return 0;
+    if (d->isdir) {
+        struct dent child;
+        while (fat_readdir(v, d->cluster, &child, 1) > 0)
+            if (!fat_remove_entry_depth(v, d->cluster, &child, depth + 1)) return 0;
+    }
+    u32 idx = 0, lba = 0, end;
+    while (fat_dir_lba(v, parent, idx, &lba) && lba != d->lba) idx++;
+    if (lba != d->lba) return 0;
+    end = idx * 16 + d->off / 32;
+    for (u32 i = 0; i <= d->lfn_count; i++) {
+        u8 e[32];
+        if (!fat_read_slot(v, parent, end - i, e)) return 0;
+        e[0] = 0xE5;
+        if (!fat_write_slot(v, parent, end - i, e, 0)) return 0;
+    }
+    return d->cluster ? fat_free_chain(v, d->cluster) : 1;
+}
+static int fat_remove_entry(const struct fatvol *v, u32 parent, const struct dent *d) {
+    return fat_remove_entry_depth(v, parent, d, 0);
+}
+static int fat_storage_volume(struct fatvol *v) {
+    for (int d = 0; d < N_DRIVES; d++)
+        if (drv[d].present && drv[d].type == DT_FAT && fat_mount(d, v)) return 1;
+    return 0;
+}
+static int fat_storage_find(const char *path, struct fatvol *v, u32 *parent, char name[44], struct dent *found) {
+    if (!fat_storage_volume(v)) return 0;
+    return fat_path_parent(v, path, parent, name, found);
+}
+static int fat_storage_info(const char *path, u32 *size, int *isdir) {
+    struct fatvol v; struct dent d; u32 p; char n[44];
+    if (!fat_storage_find(path, &v, &p, n, &d)) return -1;
+    if (size) *size = d.size;
+    if (isdir) *isdir = d.isdir;
+    return 0;
+}
+static int fat_storage_read(const char *path, u32 off, void *buf, u32 len) {
+    struct fatvol v; struct dent d; u32 p; char n[44];
+    if (!buf || !fat_storage_find(path, &v, &p, n, &d) || d.isdir || off >= d.size) return 0;
+    if (len > d.size - off) len = d.size - off;
+    u32 csz = v.spc * 512, skip = off / csz, within = off % csz, got = 0, c = d.cluster;
+    u8 sector[512]; u32 guard = v.clusters + 2;
+    while (skip-- && c >= 2 && guard--) c = fat_next(&v, c);
+    while (got < len && c >= 2 && guard--) {
+        u32 clbase = v.data_lba + (c - 2) * v.spc;
+        u32 avail = csz - within; if (avail > len - got) avail = len - got;
+        while (avail) {
+            u32 sec = within / 512, in = within % 512;
+            if (!ata_read(v.drive, clbase + sec, 1, sector)) return (int)got;
+            u32 n = 512 - in; if (n > avail) n = avail;
+            memcpy((u8 *)buf + got, sector + in, n);
+            got += n; avail -= n; within += n;
+        }
+        within = 0; c = fat_next(&v, c);
+    }
+    return (int)got;
+}
+static int fat_storage_write(const char *path, const void *buf, u32 len) {
+    struct fatvol v; struct dent d; u32 p; char n[44] = {0};
+    if ((!buf && len) || !fat_storage_volume(&v)) return -1;
+    memset(&d, 0, sizeof d);
+    int exists = fat_path_parent(&v, path, &p, n, &d);
+    if (!n[0] || (exists && d.isdir)) return -1;
+    if (!fat_store_file(&v, p, n, buf, len)) return -1;
+    return 0;
+}
+static int fat_storage_mkdir(const char *path) {
+    struct fatvol v; struct dent d; u32 p; char n[44] = {0};
+    if (!fat_storage_volume(&v) || !path || !*path) return -1;
+    memset(&d, 0, sizeof d);
+    if (fat_path_parent(&v, path, &p, n, &d)) return d.isdir ? 0 : -1;
+    if (!n[0]) return -1;
+    return fat_make_dir(&v, p, n, NULL) ? 0 : -1;
+}
+static int fat_storage_delete(const char *path) {
+    struct fatvol v; struct dent d; u32 p; char n[44];
+    if (!fat_storage_find(path, &v, &p, n, &d)) return -1;
+    return fat_remove_entry(&v, p, &d) ? 0 : -1;
+}
+static int fat_storage_list(const char *path, u32 index, char *out, u32 max, int *isdir) {
+    struct fatvol v; u32 dir = 0;
+    if (!fat_storage_volume(&v)) return -1;
+    if (path && *path) {
+        const char *p = path;
+        while (*p) {
+            char comp[44]; int n = 0;
+            while (*p && *p != '/' && *p != '\\') { if (n >= 43) return -1; comp[n++] = *p++; }
+            comp[n] = 0; if (*p) p++;
+            struct dent d;
+            if (!n || !fat_find_entry(&v, dir, comp, &d) || !d.isdir) return -1;
+            dir = d.cluster;
+        }
+    }
+    struct dent entries[MAX_DENT];
+    int count = fat_readdir(&v, dir, entries, MAX_DENT);
+    if (index >= (u32)count) return 0;
+    kstrcpy(out, entries[index].name, (int)max);
+    if (isdir) *isdir = entries[index].isdir;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1784,6 +2169,51 @@ static void x_mouse_rel(int *dx, int *dy) {
 static int x_mouse_buttons(void) { return mbtn & 7; }
 static int x_mouse_wheel(void) { int w = mrel_w; mrel_w = 0; return w; }
 static void x_blit_scaled(int x, int y, int dw, int dh, const u32 *src, int sw, int sh) { if (xdraw && src) blit_scaled(xox + XC(x), xoy + XC(y), dw, dh, src, sw, sh); }
+static int x_storage_path_ok(const char *path, int allow_empty) {
+    if (!path) return 0;
+    if (!*path) return allow_empty;
+    if (*path == '/' || *path == '\\') return 0;
+    int total = 0, component = 0;
+    char comp[44];
+    while (*path) {
+        char c = *path++;
+        if (++total > 127 || c < 32 || c == ':') return 0;
+        if (c == '/' || c == '\\') {
+            comp[component] = 0;
+            if (!component || !kstrcmp(comp, ".") || !kstrcmp(comp, "..")) return 0;
+            component = 0;
+        } else {
+            if (component >= 42) return 0;
+            comp[component++] = c;
+        }
+    }
+    comp[component] = 0;
+    return component && kstrcmp(comp, ".") && kstrcmp(comp, "..");
+}
+static int x_storage_info(const char *path, u32 *size, int *isdir) {
+    if (!x_storage_path_ok(path, 0) || !size || !isdir) return -1;
+    return fat_storage_info(path, size, isdir);
+}
+static int x_storage_read(const char *path, u32 off, void *buf, u32 len) {
+    if (!x_storage_path_ok(path, 0) || (len && !buf) || len > LAPP_BIG_FILE) return -1;
+    return fat_storage_read(path, off, buf, len);
+}
+static int x_storage_write(const char *path, const void *buf, u32 len) {
+    if (!x_storage_path_ok(path, 0) || (len && !buf) || len > LAPP_BIG_FILE) return -1;
+    return fat_storage_write(path, buf, len);
+}
+static int x_storage_delete(const char *path) {
+    if (!x_storage_path_ok(path, 0)) return -1;
+    return fat_storage_delete(path);
+}
+static int x_storage_mkdir(const char *path) {
+    if (!x_storage_path_ok(path, 0)) return -1;
+    return fat_storage_mkdir(path);
+}
+static int x_storage_list(const char *path, u32 index, char *name, u32 max, int *isdir) {
+    if (!x_storage_path_ok(path, 1) || !name || !max || max > 255 || !isdir) return -1;
+    return fat_storage_list(path, index, name, max, isdir);
+}
 static struct leact_api xapi = {
     .size = sizeof(struct leact_api), .version = LAPP_API_VERSION,
     .rect = x_rect, .frame = x_frame, .line = x_line, .circle = x_circle, .pixel = x_pixel,
@@ -1793,6 +2223,8 @@ static struct leact_api xapi = {
     .key_held = x_key_held, .blit_scaled = x_blit_scaled, .screen_size = x_screen, .set_size = x_set_size,
     .mouse_capture = x_mouse_capture, .mouse_rel = x_mouse_rel, .mouse_buttons = x_mouse_buttons, .mouse_wheel = x_mouse_wheel,
     .bigfile_open = x_bigfile_open, .bigfile_size = x_bigfile_size, .bigfile_read = x_bigfile_read, .bigfile_close = x_bigfile_close,
+    .storage_info = x_storage_info, .storage_read = x_storage_read, .storage_write = x_storage_write,
+    .storage_delete = x_storage_delete, .storage_mkdir = x_storage_mkdir, .storage_list = x_storage_list,
 };
 
 /* deliver one event to the app living in window slot a */
@@ -1857,6 +2289,60 @@ static void tputc(char c) {
 static void tputs(const char *s) { while (*s) tputc(*s++); }
 static void tprintf(const char *f, ...) {
     char b[160]; va_list ap; va_start(ap, f); kvsnprintf(b, sizeof b, f, ap); va_end(ap); tputs(b);
+}
+
+/* ------------------------------------------------------------------ */
+/* CPU virtualization capability probe                                 */
+/* ------------------------------------------------------------------ */
+static int cpu_has_cpuid(void) {
+#ifdef HOST
+    return 1;
+#else
+    u32 before, after, toggled;
+    __asm__ volatile("pushfl; popl %0" : "=r"(before));
+    toggled = before ^ (1u << 21);
+    __asm__ volatile("pushl %0; popfl" : : "r"(toggled) : "cc");
+    __asm__ volatile("pushfl; popl %0" : "=r"(after));
+    __asm__ volatile("pushl %0; popfl" : : "r"(before) : "cc");
+    return ((before ^ after) & (1u << 21)) != 0;
+#endif
+}
+
+static void cpu_cpuid(u32 leaf, u32 subleaf, u32 *a, u32 *b, u32 *c, u32 *d) {
+    __asm__ volatile("cpuid"
+        : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d)
+        : "a"(leaf), "c"(subleaf));
+}
+
+static void cmd_vmprobe(void) {
+    if (!cpu_has_cpuid()) {
+        tputs("CPUID is unavailable; cannot probe virtualization features.\n");
+        return;
+    }
+
+    u32 a, b, c, d;
+    cpu_cpuid(0, 0, &a, &b, &c, &d);
+    char vendor[13];
+    memcpy(vendor, &b, 4); memcpy(vendor + 4, &d, 4); memcpy(vendor + 8, &c, 4);
+    vendor[12] = 0;
+    u32 max_basic = a;
+    int vmx = 0, svm = 0, hypervisor = 0;
+    if (max_basic >= 1) {
+        cpu_cpuid(1, 0, &a, &b, &c, &d);
+        vmx = (c & (1u << 5)) != 0;
+        hypervisor = (c & (1u << 31)) != 0;
+    }
+    cpu_cpuid(0x80000000u, 0, &a, &b, &c, &d);
+    if (a >= 0x80000001u) {
+        cpu_cpuid(0x80000001u, 0, &a, &b, &c, &d);
+        svm = (c & (1u << 2)) != 0;
+    }
+
+    tputs("CPU virtualization capability probe (not a VM launch test)\n");
+    tprintf("CPU: %s\nVMX: %s  SVM: %s  Hypervisor: %s\n",
+        vendor, vmx ? "exposed" : "not exposed",
+        svm ? "exposed" : "not exposed", hypervisor ? "detected" : "not detected");
+    tputs("VMX/SVM exposure does not confirm nested virtualization is enabled.\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -2895,6 +3381,7 @@ static void cmd_help(void) {
     tputs(" tls [verify on|off]   proxy [on|off|HOST:PORT]  (old https gateway)\n");
     tputs("System\n");
     tputs(" disk fsupgrade date uptime mem about history\n");
+    tputs(" vmprobe  report CPU VMX/SVM features (does not launch a VM)\n");
     tputs(" theme xp|unity|kde  screen 640|800|1024|1280  beep [hz]  super  clear\n");
     tputs(" reboot  shutdown  exit\n");
     tputs("PgUp / PgDn scroll the output.\n");
@@ -3024,6 +3511,7 @@ static void run_cmd(char *line) {
         else tputs("Memory size unknown (no multiboot info).\n");
         tprintf("Kernel back buffer: %u KB\n", (u32)(sizeof back / 1024));
     }
+    else if (!kstrcmp(c, "vmprobe")) cmd_vmprobe();
     else if (!kstrcmp(c, "disk") || !kstrcmp(c, "drives")) {
         if (!n_drives()) { tputs("No disk detected.\nStart QEMU with: -drive file=disk.img,format=raw,if=ide\n"); return; }
         for (int d = 0; d < N_DRIVES; d++) {
@@ -3771,9 +4259,25 @@ static void fm_import(void) {
     kstrcpy(fm_msg, b, sizeof fm_msg);
 }
 static void fm_delete(void) {
-    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Only LeactedFS files can be deleted.", sizeof fm_msg); return; }
     if (fm_sel < 0 || fm_sel >= fm_n) { kstrcpy(fm_msg, "Select a file first.", sizeof fm_msg); return; }
     struct dent *e = &fm_ents[fm_sel];
+    if (fm_drive >= 0 && drv[fm_drive].type == DT_FAT) {
+        if (e->isdir) {
+            struct dent child;
+            int n = fat_readdir(&fm_v, e->cluster, &child, 1);
+            if (n && fm_arm != e->cluster) {
+                fm_arm = e->cluster;
+                ksnprintf(fm_msg, sizeof fm_msg, "%s has files in it. Press Delete again.", e->name);
+                return;
+            }
+        }
+        fm_arm = 0xFFFF;
+        int r = fat_remove_entry(&fm_v, fm_stack[fm_depth], e);
+        kstrcpy(fm_msg, r ? "Deleted." : "Disk error while deleting.", sizeof fm_msg);
+        fm_refresh();
+        return;
+    }
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Select a FAT or LeactedFS file.", sizeof fm_msg); return; }
     int sl = fm_slot(e), risky = fs_issys(sl) || (e->isdir && fs_has_children(sl));
     if (risky && fm_arm != (u32)sl) {
         fm_arm = (u32)sl;
@@ -3786,7 +4290,16 @@ static void fm_delete(void) {
     fm_refresh();
 }
 static void fm_new(void) {
-    if (!fm_is_leacted()) { kstrcpy(fm_msg, "New files go on LeactedFS (R: or its drive).", sizeof fm_msg); return; }
+    if (fm_drive >= 0 && drv[fm_drive].type == DT_FAT) {
+        char nm[44]; int n;
+        for (n = 1; n < 1000; n++) {
+            ksnprintf(nm, sizeof nm, "NEW%d.TXT", n);
+            if (!fat_find_entry(&fm_v, fm_stack[fm_depth], nm, NULL)) break;
+        }
+        if (n == 1000 || !fat_store_file(&fm_v, fm_stack[fm_depth], nm, NULL, 0)) { kstrcpy(fm_msg, "Could not create the file.", sizeof fm_msg); return; }
+        fm_refresh(); ksnprintf(fm_msg, sizeof fm_msg, "Created %s.", nm); return;
+    }
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Select a FAT or LeactedFS drive first.", sizeof fm_msg); return; }
     char nm[FS_NAME];
     int par = (int)fm_stack[fm_depth];
     for (int n = 1; n < 100; n++) { ksnprintf(nm, sizeof nm, "NEW%d.TXT", n); if (fs_find_in(par, nm) < 0) break; }
@@ -3797,7 +4310,16 @@ static void fm_new(void) {
     note_open_in(par, nm);
 }
 static void fm_newdir(void) {
-    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Folders can only be made on LeactedFS.", sizeof fm_msg); return; }
+    if (fm_drive >= 0 && drv[fm_drive].type == DT_FAT) {
+        char nm[44]; int n;
+        for (n = 1; n < 1000; n++) {
+            ksnprintf(nm, sizeof nm, n == 1 ? "New folder" : "New folder %d", n);
+            if (!fat_find_entry(&fm_v, fm_stack[fm_depth], nm, NULL)) break;
+        }
+        if (n == 1000 || !fat_make_dir(&fm_v, fm_stack[fm_depth], nm, NULL)) { kstrcpy(fm_msg, "Could not create the folder.", sizeof fm_msg); return; }
+        fm_refresh(); ksnprintf(fm_msg, sizeof fm_msg, "Created %s.", nm); return;
+    }
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Select a FAT or LeactedFS drive first.", sizeof fm_msg); return; }
     char nm[FS_NAME];
     int par = (int)fm_stack[fm_depth];
     for (int n = 1; n < 100; n++) { ksnprintf(nm, sizeof nm, n == 1 ? "New folder" : "New folder %d", n); if (fs_find_in(par, nm) < 0) break; }
@@ -3852,7 +4374,7 @@ static int fs_copy_tree(int src, int parent, const char *name) {
     memcpy(fsdata[d], fsdata[src], fsdir[src].size); fsdir[d].size = fsdir[src].size;
     return fs_flush_file(d) ? d : -1;
 }
-static struct { int kind, cut, slot; struct fref f; } clip;        /* kind: 0 empty, 1 LeactedFS item, 2 file on a FAT drive */
+static struct { int kind, cut, slot; u32 parent; struct fref f; } clip; /* kind: 0 empty, 1 LeactedFS item, 2 file on a FAT drive */
 static char clip_msg[72];
 /* paste the clipboard into a LeactedFS folder (slot+1, 0 = top level); returns a message and the new slot (or -1) */
 static const char *clip_paste(int parent, int *out) {
@@ -3860,11 +4382,18 @@ static const char *clip_paste(int parent, int *out) {
     char nm[FS_NAME];
     if (clip.kind == 0) return "Nothing to paste. Copy or cut something first.";
     if (clip.kind == 2) {
+        if (clip.cut && clip.f.size > fs_slot_limit) return "Cannot cut a FAT file larger than LeactedFS can store.";
         u32 n = fref_load(&clip.f, fm_tmp, fs_slot_limit);
         if (fs_unique(parent, clip.f.name, nm) < 0) return "Too many copies of that name.";
         int i = fs_create_in(parent, nm);
         if (i < 0) { ksnprintf(clip_msg, sizeof clip_msg, "LeactedFS is full (%d files).", fs_max_files); return clip_msg; }
         int r = fs_store(i, fm_tmp, n); *out = i;
+        if (r >= 0 && clip.cut) {
+            struct fatvol v; struct dent src;
+            if (!fat_mount(clip.f.drive, &v) || !fat_find_entry(&v, clip.parent, clip.f.name, &src) ||
+                !fat_remove_entry(&v, clip.parent, &src)) return "Copied, but could not delete the original.";
+            clip.kind = 0;
+        }
         ksnprintf(clip_msg, sizeof clip_msg, "%s %s%s", r < 0 ? "Disk error:" : "Pasted", fsdir[i].name, clip.f.size > fs_slot_limit ? " (cut to 128 KB)" : "");
         return clip_msg;
     }
@@ -4001,15 +4530,56 @@ static void fm_clip(int cut) {
         if (fs_tree_has_sys(s)) { kstrcpy(fm_msg, "System files cannot be copied or moved.", sizeof fm_msg); return; }
         clip.kind = 1; clip.cut = cut; clip.slot = s;
     } else {
-        if (cut) { kstrcpy(fm_msg, "FAT drives are read-only: use Copy.", sizeof fm_msg); return; }
         if (e->isdir) { kstrcpy(fm_msg, "Folders on FAT drives cannot be copied yet.", sizeof fm_msg); return; }
         clip.kind = 2; clip.cut = 0; clip.f.kind = 2; clip.f.drive = fm_drive; clip.f.cluster = e->cluster; clip.f.size = e->size;
         kstrcpy(clip.f.name, e->name, sizeof clip.f.name);
+        clip.cut = cut; clip.parent = fm_stack[fm_depth];
     }
     ksnprintf(fm_msg, sizeof fm_msg, "%s %s - now Paste it in a folder.", cut ? "Cut" : "Copied", e->name);
 }
 static void fm_paste(void) {
-    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Open a LeactedFS folder (R: or its drive) to paste.", sizeof fm_msg); return; }
+    if (fm_drive >= 0 && drv[fm_drive].type == DT_FAT) {
+        if (clip.kind == 0) { kstrcpy(fm_msg, "Nothing to paste. Copy or cut a file first.", sizeof fm_msg); return; }
+        struct dent src; int r = 0;
+        if (clip.kind == 2) {
+            struct fatvol sv;
+            if (!fat_mount(clip.f.drive, &sv) || !fat_find_entry(&sv, clip.parent, clip.f.name, &src)) {
+                kstrcpy(fm_msg, "The copied FAT file no longer exists.", sizeof fm_msg); clip.kind = 0; return;
+            }
+            struct dent same;
+            if (clip.f.drive == fm_drive && clip.parent == fm_stack[fm_depth] &&
+                fat_find_entry(&fm_v, fm_stack[fm_depth], src.name, &same) && same.cluster == src.cluster) {
+                kstrcpy(fm_msg, "That file is already in this folder.", sizeof fm_msg); return;
+            }
+            r = fat_copy_file(&sv, &src, &fm_v, fm_stack[fm_depth], src.name);
+            if (r && clip.cut) {
+                if (!fat_remove_entry(&sv, clip.parent, &src)) {
+                    clip.kind = 0;
+                    kstrcpy(fm_msg, "File copied; original could not be removed.", sizeof fm_msg);
+                    fm_refresh();
+                    return;
+                }
+                clip.kind = 0;
+            }
+        } else {
+            int s = clip.slot;
+            if (s < 0 || s >= FS_MAX || !fsdir[s].used || fs_isdir(s)) { kstrcpy(fm_msg, "Only files can be copied to FAT drives.", sizeof fm_msg); return; }
+            r = fat_store_file(&fm_v, fm_stack[fm_depth], fsdir[s].name, fsdata[s], fsdir[s].size);
+            if (r && clip.cut) {
+                if (fs_delete(s) < 0) {
+                    clip.kind = 0;
+                    kstrcpy(fm_msg, "File copied; original could not be removed.", sizeof fm_msg);
+                    fm_refresh();
+                    return;
+                }
+                clip.kind = 0;
+            }
+        }
+        kstrcpy(fm_msg, r ? "Pasted file to FAT drive." : "Could not paste the file.", sizeof fm_msg);
+        fm_refresh();
+        return;
+    }
+    if (!fm_is_leacted()) { kstrcpy(fm_msg, "Open a FAT or LeactedFS folder to paste.", sizeof fm_msg); return; }
     int ns; const char *m = clip_paste((int)fm_stack[fm_depth], &ns);
     kstrcpy(fm_msg, m, sizeof fm_msg);
     fm_refresh();

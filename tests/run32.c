@@ -115,6 +115,12 @@ static void a_mouse_capture(int on) { mc_cap = on ? 1 : 0; }
 static void a_mouse_rel(int *dx, int *dy) { if (dx) *dx = mc_rx; if (dy) *dy = mc_ry; mc_rx = mc_ry = 0; }
 static int a_mouse_buttons(void) { return mc_btn; }
 static int a_mouse_wheel(void) { int w = mc_wheel; mc_wheel = 0; return w; }
+static int a_storage_info(const char *p, uint32_t *s, int *d) { (void)p; (void)s; (void)d; return -1; }
+static int a_storage_read(const char *p, uint32_t o, void *b, uint32_t n) { (void)p; (void)o; (void)b; (void)n; return 0; }
+static int a_storage_write(const char *p, const void *b, uint32_t n) { (void)p; (void)b; (void)n; return 0; }
+static int a_storage_delete(const char *p) { (void)p; return -1; }
+static int a_storage_mkdir(const char *p) { (void)p; return 0; }
+static int a_storage_list(const char *p, uint32_t i, char *n, uint32_t m, int *d) { (void)p; (void)i; (void)n; (void)m; (void)d; return 0; }
 
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
@@ -124,6 +130,7 @@ static struct leact_api api = {
     0xD4D0C8, 0x000000, 0xFFFFFF, 0x716F64,
     a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close, a_screen_size, a_set_size,
     a_mouse_capture, a_mouse_rel, a_mouse_buttons, a_mouse_wheel,
+    a_storage_info, a_storage_read, a_storage_write, a_storage_delete, a_storage_mkdir, a_storage_list,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
