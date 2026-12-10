@@ -15,7 +15,7 @@ You are continuing work on **LeactedOS XP**, a hobby operating system (freestand
 ## Hard rules
 * Apps run on the kernel stack (256 KB), one big app at a time (12 MB image + bss), no preemption, drawing is only allowed inside `EV_DRAW`.
 * Never edit `tests/net_test` into git (it is an untracked build product): commit with `git add -f -A . ':!tests/net_test'` then `git reset -q tests/net_test`.
-* Commit messages end with: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` is for Claude only; as Copilot use your own trailer.
+* Commit messages: add your own co-author trailer; keep the Claude trailers only on commits Claude made.
 * Tests: `sh tests/run_all.sh` (about 2.5 minutes; set `CLASSICUBE=1` to include the ClassiCube build). The only expected failure in the sandbox is the TLS interop test ("certificate not valid yet", clock related). Quick ClassiCube check: `./tests/run32 sdk/out/classicube.lapp`. Rebuild the harness with: `gcc -m32 -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -nostdlib -static -Wl,-N -Wl,--no-warn-rwx-segments -o tests/run32 tests/run32.c`.
 * ClassiCube files use CRLF line endings: when scripting edits to the cloned source keep them (open with `newline=''`), then regenerate `sdk/classicube/classicube.patch` with `git diff`.
 * Never ask the owner to paste secrets (API keys) in chat.
