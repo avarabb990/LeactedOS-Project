@@ -28,6 +28,7 @@ static uint32_t cv[CW * CH];
 static int ox, oy, ow, oh;          /* window contents rectangle on the canvas */
 static int drawing;
 static char tlog[4096]; static int tlen;       /* every string drawn with text() */
+static int getenv_live = 0;
 static char klog[512]; static int klen;        /* log() output */
 static int nbeeps, last_hz, closed;
 static uint32_t now = 1000, rnd_seq[32], rnd_i, rnd_state = 1;
@@ -69,7 +70,7 @@ static uint32_t a_rand(void) { if (rnd_i < 32 && rnd_seq[rnd_i] != 0xFFFFFFFFu) 
 static void a_beep(uint32_t hz, uint32_t ms) { (void)ms; nbeeps++; last_hz = hz; }
 static void a_set_title(const char *s) { (void)s; }
 static void a_close(void) { closed = 1; }
-static void a_log(const char *s) { if (!s) return; for (int i = 0; s[i] && klen < (int)sizeof klog - 1; i++) klog[klen++] = s[i]; klog[klen] = 0; }
+static void a_log(const char *s) { if (!s) return; if (getenv_live) { out("LOG: "); out(s); out("\n"); } for (int i = 0; s[i] && klen < (int)sizeof klog - 1; i++) klog[klen++] = s[i]; klog[klen] = 0; }
 static int nameeq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static int ffind(const char *n) { if (!n) return -1; for (int i = 0; i < 8; i++) if (fused[i] && nameeq(fname[i], n)) return i; return -1; }
 static int a_file_read(const char *n, void *b, uint32_t max) { if (!n || !b) return -1; int i = ffind(n); if (i < 0) return -1; uint32_t k = fsize[i] < max ? fsize[i] : max; for (uint32_t j = 0; j < k; j++) ((uint8_t *)b)[j] = fdata[i][j]; return k; }
@@ -367,6 +368,28 @@ static int scenario_big(const char *shots) {
     return 0;
 }
 static const char *big_shots;
+static uint32_t scenario_classicube(const char *shots) {
+    auto_adv = 1;
+    send(EV_INIT, 0, 0, 0);
+    for (int k = 0; k < 30; k++) { tick_n(1); if (closed) break; }
+    CHECK(!closed);
+    redraw(); uint32_t h0 = hash_canvas(); if (shots) shot(shots, 0);
+    send(EV_CLICK, 320, 200, 0); send(EV_RELEASE, 0, 0, 0); tick_n(3);
+    CHECK(mc_cap == 1);                                           /* the game asked for the mouse after the click */
+    mc_rx = 160; mc_ry = 20; tick_n(2); mc_rx = 0; mc_ry = 0; tick_n(3); redraw(); uint32_t h1 = hash_canvas(); CHECK(h1 != h0); if (shots) shot(shots, 1);   /* look around */
+    held[0x11] = 1; tick_n(40); held[0x11] = 0; tick_n(3); redraw(); CHECK(hash_canvas() != h1); if (shots) shot(shots, 2);   /* walk */
+    held[0x39] = 1; tick_n(4); held[0x39] = 0; tick_n(20);                                                         /* jump */
+    mc_btn = 1; tick_n(3); mc_btn = 0; tick_n(3); mc_btn = 2; tick_n(3); mc_btn = 0; tick_n(3);                   /* break and place */
+    mc_wheel = 2; tick_n(2); mc_wheel = 0; send(EV_KEY, 0, 0, 't'); tick_n(3);
+    redraw(); if (shots) shot(shots, 3);
+    mc_rx = 2000000000; mc_ry = -2000000000; mc_wheel = 2000000000; mc_btn = 7; tick_n(3);                         /* hostile numbers */
+    mc_rx = 0; mc_ry = 0; mc_wheel = 0; mc_btn = 0; tick_n(3);
+    CHECK(!closed);
+    send(EV_KEY, 0, 0, LK_ESC); tick_n(3); CHECK(mc_cap == 0);                                                    /* Esc: pause menu, mouse back */
+    redraw(); uint32_t hh = hash_canvas();
+    send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);
+    return hh;
+}
 static uint32_t scenario_l3d(const char *shots) {
     send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Click the window") && has("fps"));
     if (shots) shot(shots, 0);
@@ -461,7 +484,7 @@ static int run_one(int which, uint32_t *hash) {
     if (err) { out("  load error: "); out(err); out("\n"); return 1; }
     entry = (entry_fn)(uintptr_t)(mem + hdr.entry_off);
     ox = 0; oy = 0; ow = hdr.win_w; oh = hdr.win_h;
-    if (hdr.flags & LAPP_F_BIG) { *hash = nameeq(hdr.name, "Leacted3D Blocks") ? scenario_l3d(big_shots) : (uint32_t)scenario_big(big_shots); return 0; }
+    if (hdr.flags & LAPP_F_BIG) { *hash = nameeq(hdr.name, "ClassiCube") ? scenario_classicube(big_shots) : nameeq(hdr.name, "Leacted3D Blocks") ? scenario_l3d(big_shots) : (uint32_t)scenario_big(big_shots); return 0; }
     if (nameeq(hdr.name, "Hello")) *hash = scenario_hello();
     else if (nameeq(hdr.name, "Snake")) *hash = scenario_snake();
     else if (nameeq(hdr.name, "Doodle")) *hash = scenario_doodle();

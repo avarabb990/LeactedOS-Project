@@ -3,7 +3,7 @@ LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable 
 
 ## Run it make sure to run it in the releases folder
 ```
-qemu-system-i386 -cdrom leacteos-v27-blocky.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
+qemu-system-i386 -cdrom leacteos-v28-classic.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide
 ```
 Add `-drive file=disk.img,format=raw,if=ide` (up to four drives, shown as C: to F:) to give the File Manager something to browse. `-nic user,model=rtl8139` gives the OS a network card (the Realtek RTL8139 is the only one supported) for the Browser, `wget`, `ping` and `leact-get`.
 
@@ -174,3 +174,12 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * This is the first step towards porting ClassiCube: the renderer is the part ClassiCube needs from a graphics card. Networking and more of the C library still have to come.
 * Tests: `tests/l3d_test.c` checks the sine table against libm, the 64/32 divide, exact pixel counts and depths of walls, culling, draw-order independence, textures, tint, alpha, a perspective-correct floor, fog, clipping, camera turns and 30,000 random wild triangles under ASan/UBSan; it also checks that the header builds as freestanding 32-bit code with no helper calls. `tests/run32.c` plays the demo (look, walk, jump, break and place blocks, hostile mouse values).
 * Release files: `releases/leacteos-v27-blocky.bin` and `.iso`.
+
+## v28 "Classic": ClassiCube runs on LeactedOS (first port, offline singleplayer)
+* **ClassiCube** (the free Minecraft Classic-style game, https://www.classicube.net) now builds as a LeactedOS big app: `sh sdk/classicube/build.sh` clones ClassiCube at the pinned commit (`sdk/classicube/classicube.pin`), applies `classicube.patch` (a new `PLAT_LEACTED` platform block), adds our platform layer (`Platform_Leacted.c`, `Window_Leacted.c`, `cc_app.c`) and links it with `ccrt.c` (64-bit division and a small libm on the x87 unit). Output: `sdk/out/classicube.lapp`, copied to `releases/classicube.lapp`.
+* It uses ClassiCube's own software renderer (SoftGPU) at 320x200, scaled 2x onto a 640x400 window, with its bundled free texture pack and a 64x64x64 generated singleplayer world. Click the window to capture the mouse; W A S D, Space, mouse look, left/right button break and place blocks, number keys and wheel pick blocks, Esc opens the pause menu and gives the mouse back. One game frame runs per desktop tick, so the rest of the OS stays responsive.
+* The kernel now switches the x87 floating point unit on at boot (apps may use floats now; the kernel itself still does not).
+* Not done yet: multiplayer (needs a socket API for apps and TLS), saving maps and options (needs a bigger app file API), sound, and the water looks speckled in the software renderer. Over 128 KB, so it is not in the App Store: copy `classicube.lapp` onto a FAT disk like DOOM.
+* Install on the disk image: `python3 tools/mkfat.py` (see the DOOM section), open the drive, double-click `CLASSICU.LAPP`.
+* Test: `sh tests/run_all.sh` builds ClassiCube too when you set `CLASSICUBE=1` (needs network the first time) and runs `tests/run32.c` scenario "ClassiCube" (look, walk, jump, break/place, hostile mouse values).
+

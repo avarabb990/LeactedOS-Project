@@ -1,0 +1,71 @@
+diff --git a/src/Chat.c b/src/Chat.c
+index d75614a..16dd753 100644
+--- a/src/Chat.c
++++ b/src/Chat.c
+@@ -274,7 +274,7 @@ void Chat_Send(const cc_string* text, cc_bool logUsage) {
+ }
+ 
+ static void OnInit(void) {
+-#if defined CC_BUILD_MOBILE || defined CC_BUILD_WEB
++#if defined CC_BUILD_MOBILE || defined CC_BUILD_WEB || defined CC_BUILD_LEACTED
+ 	/* Better to not log chat by default on mobile/web, */
+ 	/* since it's not easily visible to end users */
+ 	Chat_Logging = Options_GetBool(OPT_CHAT_LOGGING, false);
+diff --git a/src/Core.h b/src/Core.h
+index 56ffbee..9dab960 100644
+--- a/src/Core.h
++++ b/src/Core.h
+@@ -643,6 +643,21 @@ typedef cc_uint8  cc_bool;
+ 	#undef  CC_BUILD_ADVLIGHTING
+ 	#undef  CC_BUILD_FILESYSTEM
+ 	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
++#elif defined PLAT_LEACTED
++	#define CC_BUILD_LEACTED
++	#define CC_BUILD_CONSOLE
++	#define CC_BUILD_COOPTHREADED
++	#define CC_BUILD_NOMUSIC
++	#define CC_BUILD_NOSOUNDS
++	#define CC_BUILD_NOSTDLIB
++	#define CC_BUILD_LOWMEM
++	#define CC_DISABLE_LAUNCHER
++	#define CC_BUILD_MAXSTACK (128 * 1024)
++	#undef  CC_BUILD_RESOURCES
++	#undef  CC_BUILD_NETWORKING
++	#undef  CC_BUILD_FILESYSTEM
++	#define DEFAULT_GFX_BACKEND CC_GFX_BACKEND_SOFTGPU
++	#define DEFAULT_AUD_BACKEND CC_AUD_BACKEND_NULL
+ #elif defined PLAT_32X
+ 	#define CC_BUILD_32X
+ 	#define CC_BUILD_CONSOLE
+diff --git a/src/Game.h b/src/Game.h
+index b92f038..11d9439 100644
+--- a/src/Game.h
++++ b/src/Game.h
+@@ -39,7 +39,7 @@ extern cc_string Game_Mppass;
+ 
+ #if defined CC_BUILD_N64 || defined CC_BUILD_PS1 || defined CC_BUILD_SATURN
+     #define DEFAULT_VIEWDIST 20
+-#elif defined CC_BUILD_SYMBIAN
++#elif defined CC_BUILD_SYMBIAN || defined CC_BUILD_LEACTED
+ 	#define DEFAULT_VIEWDIST 64
+ #elif defined CC_BUILD_NDS
+     #define DEFAULT_VIEWDIST 192
+diff --git a/src/TexturePack.c b/src/TexturePack.c
+index 493ac2a..fdb1dae 100644
+--- a/src/TexturePack.c
++++ b/src/TexturePack.c
+@@ -585,9 +585,13 @@ static cc_result ExtractFrom(struct Stream* stream, const cc_string* path) {
+ 	return res;
+ }
+ 
+-#if defined CC_BUILD_PS1 || defined CC_BUILD_SATURN
++#if defined CC_BUILD_PS1 || defined CC_BUILD_SATURN || defined CC_BUILD_LEACTED
+ /* Load hardcoded texture pack */
++#ifdef CC_BUILD_LEACTED
++#include "../misc/leacted_tex.h"
++#else
+ #include "../misc/ps1/classicubezip.h"
++#endif
+ 
+ static cc_result ExtractFromFile(const cc_string* path) {
+ 	struct Stream stream;

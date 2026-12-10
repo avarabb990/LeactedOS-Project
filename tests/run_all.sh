@@ -9,6 +9,8 @@ gcc -m32 -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stac
     -Wl,-N -Wl,--no-warn-rwx-segments -o tests/run32 tests/run32.c
 for a in hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze l3dblocks; do ./tests/run32 sdk/out/$a.lapp tests/out/app_$a.ppm | tail -1; done
 for a in cube3d maze3d crashtest; do ./tests/run32 repo/pkg/$a.lapp tests/out/app_$a.ppm | tail -1; done
+# 1a00. ClassiCube port (optional: needs git access to GitHub the first time)
+if [ -n "$CLASSICUBE" ]; then sh sdk/classicube/build.sh && ./tests/run32 sdk/out/classicube.lapp | tail -2; fi
 # 1a0. Leacted3D, the software 3D renderer (sdk/leacted3d.h): exact maths, depth, textures, fog, clipping, fuzzing under ASan/UBSan
 gcc -m64 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wno-unused-function -o tests/out/l3d_test tests/l3d_test.c -lm
 ./tests/out/l3d_test | tail -1

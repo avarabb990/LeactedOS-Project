@@ -13,8 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
-#define OS_VERSION  "v27"        /* every release has a number and a codename */
-#define OS_CODENAME "Blocky"
+#define OS_VERSION  "v28"        /* every release has a number and a codename */
+#define OS_CODENAME "Classic"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;
@@ -5723,6 +5723,15 @@ static void os_init(u32 magic, const u32 *mbi) {
     if (boot_via_multiboot && mbi && (mbi[0] & 1)) mem_kb = 1024 + mbi[2];
 #ifdef HOST
     mem_kb = 262144;
+#endif
+#ifndef HOST
+    { /* switch the x87 unit on for apps that use floats (ClassiCube): no emulation, no lazy task switch, then reset it */
+        unsigned int cr0;
+        __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+        cr0 &= ~((1u << 2) | (1u << 3)); cr0 |= (1u << 1) | (1u << 5);
+        __asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
+        __asm__ volatile("fninit");
+    }
 #endif
     video_init();
     irq_init();
