@@ -1,0 +1,256 @@
+diff -u -r '--exclude=*.o' '--exclude=*.d' '--exclude=temu' '--exclude=temu_dbg' '--exclude=Makefile' /tmp/tinyemu/riscv_cpu.c tinyemu/riscv_cpu.c
+--- /tmp/tinyemu/riscv_cpu.c	2026-12-10 15:57:27.543292479 -0600
++++ tinyemu/riscv_cpu.c	2026-12-11 18:01:24.668970561 -0600
+@@ -645,7 +645,7 @@
+                       MSTATUS_MPRV | MSTATUS_SUM | MSTATUS_MXR)
+ 
+ /* cycle and insn counters */
+-#define COUNTEREN_MASK ((1 << 0) | (1 << 2))
++#define COUNTEREN_MASK ((1 << 0) | (1 << 1) | (1 << 2))
+ 
+ /* return the complete mstatus with the SD bit */
+ static target_ulong get_mstatus(RISCVCPUState *s, target_ulong mask)
+@@ -728,6 +728,20 @@
+         val = s->fflags | (s->frm << 5);
+         break;
+ #endif
++    case 0xc01: /* time: the machine's real-time counter (so no firmware trap is needed) */
++        {
++            uint32_t counteren;
++            if (s->priv < PRV_M) {
++                if (s->priv < PRV_S)
++                    counteren = s->scounteren;
++                else
++                    counteren = s->mcounteren;
++                if (((counteren >> 1) & 1) == 0)
++                    goto invalid_csr;
++            }
++        }
++        val = riscv_time_fn ? (int64_t)riscv_time_fn(riscv_time_opaque) : (int64_t)s->insn_counter;
++        break;
+     case 0xc00: /* ucycle */
+     case 0xc02: /* uinstret */
+         {
+diff -u -r '--exclude=*.o' '--exclude=*.d' '--exclude=temu' '--exclude=temu_dbg' '--exclude=Makefile' /tmp/tinyemu/riscv_cpu.h tinyemu/riscv_cpu.h
+--- /tmp/tinyemu/riscv_cpu.h	2026-12-10 15:57:27.543292479 -0600
++++ tinyemu/riscv_cpu.h	2026-12-10 16:41:20.548287765 -0600
+@@ -68,6 +68,8 @@
+ extern const RISCVCPUClass riscv_cpu_class128;
+ 
+ RISCVCPUState *riscv_cpu_init(PhysMemoryMap *mem_map, int max_xlen);
++extern uint64_t (*riscv_time_fn)(void *);
++extern void *riscv_time_opaque;
+ static inline void riscv_cpu_end(RISCVCPUState *s)
+ {
+     const RISCVCPUClass *c = ((RISCVCPUCommonState *)s)->class_ptr;
+diff -u -r '--exclude=*.o' '--exclude=*.d' '--exclude=temu' '--exclude=temu_dbg' '--exclude=Makefile' /tmp/tinyemu/riscv_machine.c tinyemu/riscv_machine.c
+--- /tmp/tinyemu/riscv_machine.c	2026-12-10 15:57:27.543292479 -0600
++++ tinyemu/riscv_machine.c	2026-12-11 17:57:20.885298124 -0600
+@@ -41,6 +41,8 @@
+ #include "compress.h"
+ 
+ /* RISCV machine */
++uint64_t (*riscv_time_fn)(void *);
++void *riscv_time_opaque;
+ 
+ typedef struct RISCVMachine {
+     VirtMachine common;
+@@ -62,7 +64,11 @@
+     VIRTIODevice *mouse_dev;
+ 
+     int virtio_count;
++    /* 16550 UART (LeactedOS VM) */
++    uint8_t u_ier, u_lcr, u_mcr, u_dll, u_dlm, u_scr, u_rbr, u_rx_ready, u_thre_ip;
+ } RISCVMachine;
++#define UART_BASE_ADDR 0x10000000
++#define UART_IRQ 10
+ 
+ #define LOW_RAM_SIZE   0x00010000 /* 64KB */
+ #define RAM_BASE_ADDR  0x80000000
+@@ -314,6 +320,65 @@
+     plic_update_mip(s);
+ }
+ 
++/* ---- 16550 UART ---- */
++static void uart_update_irq(RISCVMachine *s)
++{
++    int level = ((s->u_ier & 1) && s->u_rx_ready) || ((s->u_ier & 2) && s->u_thre_ip);
++    set_irq(&s->plic_irq[UART_IRQ], level);
++}
++static uint32_t uart_read(void *opaque, uint32_t off, int size_log2)
++{
++    RISCVMachine *s = opaque;
++    uint32_t v = 0;
++    switch (off) {
++    case 0:
++        if (s->u_lcr & 0x80) v = s->u_dll;
++        else { v = s->u_rbr; s->u_rx_ready = 0; uart_update_irq(s); }
++        break;
++    case 1: v = (s->u_lcr & 0x80) ? s->u_dlm : s->u_ier; break;
++    case 2:
++        if ((s->u_ier & 1) && s->u_rx_ready) v = 0xc4;
++        else if ((s->u_ier & 2) && s->u_thre_ip) { v = 0xc2; s->u_thre_ip = 0; uart_update_irq(s); }
++        else v = 0xc1;
++        break;
++    case 3: v = s->u_lcr; break;
++    case 4: v = s->u_mcr; break;
++    case 5: v = 0x60 | (s->u_rx_ready ? 1 : 0); break;
++    case 6: v = 0xb0; break;
++    case 7: v = s->u_scr; break;
++    }
++    return v;
++}
++static void uart_write(void *opaque, uint32_t off, uint32_t val, int size_log2)
++{
++    RISCVMachine *s = opaque;
++    uint8_t ch = (uint8_t)val;
++    switch (off) {
++    case 0:
++        if (s->u_lcr & 0x80) { s->u_dll = ch; break; }
++        if (s->common.console) s->common.console->write_data(s->common.console->opaque, &ch, 1);
++        s->u_thre_ip = 1; uart_update_irq(s);
++        break;
++    case 1:
++        if (s->u_lcr & 0x80) { s->u_dlm = ch; break; }
++        s->u_ier = ch & 0xf;
++        if (s->u_ier & 2) s->u_thre_ip = 1;
++        uart_update_irq(s);
++        break;
++    case 3: s->u_lcr = ch; break;
++    case 4: s->u_mcr = ch; break;
++    case 7: s->u_scr = ch; break;
++    }
++}
++static void uart_poll(RISCVMachine *s)
++{
++    uint8_t ch;
++    if (s->u_rx_ready || !s->common.console) return;
++    if (s->common.console->read_data(s->common.console->opaque, &ch, 1) == 1) {
++        s->u_rbr = ch; s->u_rx_ready = 1; uart_update_irq(s);
++    }
++}
++
+ static uint8_t *get_ram_ptr(RISCVMachine *s, uint64_t paddr, BOOL is_rw)
+ {
+     return phys_mem_get_ram_ptr(s->mem_map, paddr, is_rw);
+@@ -630,6 +695,8 @@
+     }
+     *q = '\0';
+     fdt_prop_str(s, "riscv,isa", isa_string);
++    fdt_prop_str(s, "riscv,isa-base", max_xlen <= 32 ? "rv32i" : "rv64i");
++    fdt_prop_tab_str(s, "riscv,isa-extensions", "i", "m", "a", "f", "d", "c", "zicsr", "zifencei", NULL);
+     
+     fdt_prop_str(s, "mmu-type", max_xlen <= 32 ? "riscv,sv32" : "riscv,sv48");
+     fdt_prop_u32(s, "clock-frequency", 2000000000);
+@@ -656,6 +723,16 @@
+     
+     fdt_end_node(s); /* memory */
+ 
++    fdt_begin_node(s, "reserved-memory");
++    fdt_prop_u32(s, "#address-cells", 2);
++    fdt_prop_u32(s, "#size-cells", 2);
++    fdt_prop(s, "ranges", NULL, 0);
++    fdt_begin_node_num(s, "mmode_resv", RAM_BASE_ADDR);
++    fdt_prop_tab_u64_2(s, "reg", RAM_BASE_ADDR, 0x10000);
++    fdt_prop(s, "no-map", NULL, 0);
++    fdt_end_node(s); /* mmode_resv */
++    fdt_end_node(s); /* reserved-memory */
++
+     fdt_begin_node(s, "htif");
+     fdt_prop_str(s, "compatible", "ucb,htif0");
+     fdt_end_node(s); /* htif */
+@@ -698,6 +775,16 @@
+ 
+     fdt_end_node(s); /* plic */
+     
++    fdt_begin_node_num(s, "serial", UART_BASE_ADDR);
++    fdt_prop_str(s, "compatible", "ns16550a");
++    fdt_prop_tab_u64_2(s, "reg", UART_BASE_ADDR, 8);
++    fdt_prop_u32(s, "clock-frequency", 3686400);
++    fdt_prop_u32(s, "current-speed", 115200);
++    tab[0] = plic_phandle;
++    tab[1] = UART_IRQ;
++    fdt_prop_tab_u32(s, "interrupts-extended", tab, 2);
++    fdt_end_node(s); /* serial */
++
+     for(i = 0; i < m->virtio_count; i++) {
+         fdt_begin_node_num(s, "virtio", VIRTIO_BASE_ADDR + i * VIRTIO_SIZE);
+         fdt_prop_str(s, "compatible", "virtio,mmio");
+@@ -725,6 +812,13 @@
+ 
+     fdt_begin_node(s, "chosen");
+     fdt_prop_str(s, "bootargs", cmd_line ? cmd_line : "");
++    {   /* seed for the kernel's random number generator, so it does not wait minutes for entropy */
++        uint32_t seed[8]; FILE *rf = fopen("/dev/urandom", "rb");
++        if (!rf || fread(seed, 1, sizeof seed, rf) != sizeof seed)
++            for (i = 0; i < 8; i++) seed[i] = 0x9e3779b9u * (i + 1) ^ (uint32_t)time(NULL);
++        if (rf) fclose(rf);
++        fdt_prop(s, "rng-seed", seed, sizeof seed);
++    }
+     if (kernel_size > 0) {
+         fdt_prop_tab_u64(s, "riscv,kernel-start", kernel_start);
+         fdt_prop_tab_u64(s, "riscv,kernel-end", kernel_start + kernel_size);
+@@ -804,6 +898,10 @@
+         } else {
+             memcpy(ram_ptr + kernel_base, kernel_buf, kernel_buf_len);
+             kernel_size = kernel_buf_len;
++            if (kernel_buf_len > 64 && !memcmp(kernel_buf + 56, "RSC\x05", 4)) {   /* RISC-V Image header: memory the kernel really needs */
++                uint64_t isz = 0; memcpy(&isz, kernel_buf + 16, 8);
++                if (isz > kernel_size) kernel_size = isz;
++            }
+         }
+     } else {
+         kernel_base = 0;
+@@ -819,6 +917,15 @@
+         }
+         initrd_base &= ~(DEVRAM_PAGE_SIZE - 1);
+         initrd_base += DEVRAM_PAGE_SIZE;
++        {   /* put it near the end of RAM, well away from everything the kernel sets up */
++            uint64_t need = initrd_buf_len;
++            if (initrd_buf_len > 18 && initrd_buf[0] == 0x1f && initrd_buf[1] == 0x8b) {   /* gzip: the last 4 bytes hold the unpacked size */
++                uint32_t isz; memcpy(&isz, initrd_buf + initrd_buf_len - 4, 4);
++                if (isz > need) need = isz;
++            }
++            uint64_t top = (s->ram_size - need - 0x200000) & ~(uint64_t)(DEVRAM_PAGE_SIZE - 1);
++            if (top > initrd_base) initrd_base = top;
++        }
+         if (initrd_base + initrd_buf_len > s->ram_size) {
+             vm_error("initrd too big\n");
+             exit(1);
+@@ -827,7 +934,7 @@
+         if (compress_detect_magic(initrd_buf, initrd_buf_len)) {
+             res = decompress(initrd_buf, initrd_buf_len,
+                              ram_ptr + initrd_base,
+-                             s->ram_size - kernel_base);
++                             s->ram_size - initrd_base);
+             if (res == -1) {
+                 vm_error("Failed to decompress initramfs image\n");
+                 exit(1);
+@@ -930,6 +1037,7 @@
+     cpu_register_ram(s->mem_map, RAM_BASE_ADDR, p->ram_size, ram_flags);
+     cpu_register_ram(s->mem_map, 0x00000000, LOW_RAM_SIZE, 0);
+     s->rtc_real_time = p->rtc_real_time;
++    riscv_time_fn = (uint64_t (*)(void *))rtc_get_time; riscv_time_opaque = s;
+     if (p->rtc_real_time) {
+         s->rtc_start_time = rtc_get_real_time(s);
+     }
+@@ -949,8 +1057,9 @@
+     vbus->addr = VIRTIO_BASE_ADDR;
+     irq_num = VIRTIO_IRQ;
+     
+-    /* virtio console */
+-    if (p->console) {
++    cpu_register_device(s->mem_map, UART_BASE_ADDR, 8, s, uart_read, uart_write, DEVIO_SIZE8);
++    /* virtio console: replaced by the 16550 UART above */
++    if (0 && p->console) {
+         vbus->irq = &s->plic_irq[irq_num];
+         s->common.console_dev = virtio_console_init(vbus, p->console);
+         vbus->addr += VIRTIO_SIZE;
+@@ -1077,6 +1186,7 @@
+ static void riscv_machine_interp(VirtMachine *s1, int max_exec_cycle)
+ {
+     RISCVMachine *s = (RISCVMachine *)s1;
++    uart_poll(s);
+     riscv_cpu_interp(s->cpu_state, max_exec_cycle);
+ }
+ 
