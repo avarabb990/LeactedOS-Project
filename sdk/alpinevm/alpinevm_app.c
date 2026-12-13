@@ -113,7 +113,7 @@ static void load_step(void) {                         /* one megabyte per frame,
     }
 }
 
-static uint32_t t_start, t_last, mips_x10;
+static uint32_t t_start, t_last, mips_x10, last_key;
 static uint64_t c_last;
 
 LAPP_MAIN {
@@ -128,9 +128,10 @@ LAPP_MAIN {
         if (state == S_KERNEL || state == S_INITRD) { load_step(); dirty = 1; return 0; }
         if (state == S_RUN) {
             uint32_t t0 = api->ticks();
+            uint32_t slice = (t0 - last_key < 400) ? 1 : 3;     /* while you type, give the desktop more of each frame; otherwise boot faster */
             do {
             vm_run(vm, 30000);
- } while (api->ticks() - t0 < 2 && !vm_powered_off(vm));
+ } while (api->ticks() - t0 < slice && !vm_powered_off(vm));
             if (vm_powered_off(vm)) state = S_OFF;
             uint32_t now = api->ticks();
             if (now - t_last >= 100) {                         /* once per second: the speed */
@@ -144,7 +145,7 @@ LAPP_MAIN {
     }
     case EV_KEY: {
         if (state != S_RUN) return 0;
-        int k = ev->key;
+        int k = ev->key; last_key = api->ticks();
         if (k == '\n') vm_key(vm, '\r');
         else if (k == '\b') vm_key(vm, 0x7f);
         else if (k == LK_UP) respond("\033[A");
