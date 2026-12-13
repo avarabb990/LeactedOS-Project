@@ -65,7 +65,8 @@ static void a_button(int x, int y, int w, int h, const char *l, int p) {
 }
 static void a_blit(int x, int y, int w, int h, const uint32_t *s) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, s[j * w + i] & 0xFFFFFF); }
 static int auto_adv;               /* big apps: every look at the clock moves it on (nothing else would, in a test) */
-static uint32_t a_ticks(void) { if (auto_adv) now++; return now; }
+static int adv_div = 1, adv_cnt;   /* clock moves on every adv_div-th look (the Alpine scenario wants long slices) */
+static uint32_t a_ticks(void) { if (auto_adv && ++adv_cnt >= adv_div) { adv_cnt = 0; now++; } return now; }
 static uint32_t a_rand(void) { if (rnd_i < 32 && rnd_seq[rnd_i] != 0xFFFFFFFFu) return rnd_seq[rnd_i++]; rnd_state = rnd_state * 1103515245u + 12345u; return (rnd_state >> 8) ^ (now >> 3); }
 static void a_beep(uint32_t hz, uint32_t ms) { (void)ms; nbeeps++; last_hz = hz; }
 static void a_set_title(const char *s) { (void)s; }
@@ -115,8 +116,25 @@ static void a_mouse_capture(int on) { mc_cap = on ? 1 : 0; }
 static void a_mouse_rel(int *dx, int *dy) { if (dx) *dx = mc_rx; if (dy) *dy = mc_ry; mc_rx = mc_ry = 0; }
 static int a_mouse_buttons(void) { return mc_btn; }
 static int a_mouse_wheel(void) { int w = mc_wheel; mc_wheel = 0; return w; }
-static int a_storage_info(const char *p, uint32_t *s, int *d) { (void)p; (void)s; (void)d; return -1; }
-static int a_storage_read(const char *p, uint32_t o, void *b, uint32_t n) { (void)p; (void)o; (void)b; (void)n; return 0; }
+static char st_dir[256];            /* storage root on the host (Alpine scenario); empty = no storage */
+static int st_open(const char *p) {
+    char f[400]; int k = 0; if (!st_dir[0]) return -1;
+    while (st_dir[k]) { f[k] = st_dir[k]; k++; } f[k++] = '/';
+    for (int i = 0; p[i] && k < 398; i++) f[k++] = p[i]; f[k] = 0;
+    return sc(5, (int)f, 0, 0);
+}
+static int a_storage_info(const char *p, uint32_t *s, int *d) {
+    int fd = st_open(p); if (fd < 0) return -1;
+    if (s) *s = (uint32_t)sc(19, fd, 0, 2); if (d) *d = 0; sc(6, fd, 0, 0); return 0;
+}
+static int a_storage_read(const char *p, uint32_t o, void *b, uint32_t n) {
+    int fd = st_open(p); if (fd < 0) return -1;
+    sc(19, fd, (int)o, 0); uint32_t got = 0;
+    while (got < n) { int r = sc(3, fd, (int)((uint8_t *)b + got), (int)(n - got)); if (r <= 0) break; got += r; }
+    sc(6, fd, 0, 0); return (int)got;
+}
+static uint8_t hugearena[160u << 20] __attribute__((aligned(4096)));
+static void *a_huge_mem(uint32_t *size) { if (size) *size = sizeof hugearena; return hugearena; }
 static int a_storage_write(const char *p, const void *b, uint32_t n) { (void)p; (void)b; (void)n; return 0; }
 static int a_storage_delete(const char *p) { (void)p; return -1; }
 static int a_storage_mkdir(const char *p) { (void)p; return 0; }
@@ -131,6 +149,7 @@ static struct leact_api api = {
     a_key_held, a_blit_scaled, a_bigfile_open, a_bigfile_size, a_bigfile_read, a_bigfile_close, a_screen_size, a_set_size,
     a_mouse_capture, a_mouse_rel, a_mouse_buttons, a_mouse_wheel,
     a_storage_info, a_storage_read, a_storage_write, a_storage_delete, a_storage_mkdir, a_storage_list,
+    a_huge_mem,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
@@ -375,6 +394,21 @@ static int scenario_big(const char *shots) {
     return 0;
 }
 static const char *big_shots;
+static uint32_t scenario_alpine(const char *shots) {
+    auto_adv = 1; adv_div = 40;
+    send(EV_INIT, 0, 0, 0);
+    int t;
+    for (t = 0; t < 1500 && !closed; t++) { tick_n(1); if ((t & 31) == 0) { redraw(); if (has("/ #")) break; } }
+    redraw(); out("  ticks to prompt: "); outn(t); out("\n");  if (shots) shot(shots, 0);
+    CHECK(has("/ #") && has("LeactedOS Linux VM"));
+    const char *cmd = "apk --version\n";
+    for (int i = 0; cmd[i]; i++) send(EV_KEY, 0, 0, cmd[i]);
+    for (t = 0; t < 600; t++) { tick_n(1); if ((t & 15) == 0) { redraw(); if (has("apk-tools")) break; } }
+    redraw(); out("  ticks to apk reply: "); outn(t); out("\n"); if (shots) shot(shots, 1);
+    CHECK(has("apk-tools 3.0.11") && has("riscv64"));
+    send(EV_CLOSE, 0, 0, 0);
+    return 0;
+}
 static uint32_t scenario_classicube(const char *shots) {
     auto_adv = 1;
     send(EV_INIT, 0, 0, 0);
@@ -491,7 +525,7 @@ static int run_one(int which, uint32_t *hash) {
     if (err) { out("  load error: "); out(err); out("\n"); return 1; }
     entry = (entry_fn)(uintptr_t)(mem + hdr.entry_off);
     ox = 0; oy = 0; ow = hdr.win_w; oh = hdr.win_h;
-    if (hdr.flags & LAPP_F_BIG) { *hash = nameeq(hdr.name, "ClassiCube") ? scenario_classicube(big_shots) : nameeq(hdr.name, "Leacted3D Blocks") ? scenario_l3d(big_shots) : (uint32_t)scenario_big(big_shots); return 0; }
+    if (hdr.flags & LAPP_F_BIG) { *hash = nameeq(hdr.name, "LeactedOS Alpine") ? scenario_alpine(big_shots) : nameeq(hdr.name, "ClassiCube") ? scenario_classicube(big_shots) : nameeq(hdr.name, "Leacted3D Blocks") ? scenario_l3d(big_shots) : (uint32_t)scenario_big(big_shots); return 0; }
     if (nameeq(hdr.name, "Hello")) *hash = scenario_hello();
     else if (nameeq(hdr.name, "Snake")) *hash = scenario_snake();
     else if (nameeq(hdr.name, "Doodle")) *hash = scenario_doodle();
@@ -518,6 +552,7 @@ void c_main(int argc, char **argv) {
         out(argv[1]); out(" (big app)\n");
         if (argc > 3) { int k = 0; while (argv[3][k] && k < 255) { wad_path[k] = argv[3][k]; k++; } wad_path[k] = 0; int b = 0; for (int q = 0; q < k; q++) if (wad_path[q] == '/') b = q + 1; int m = 0; while (wad_path[b + m] && m < 63) { wad_base[m] = wad_path[b + m]; m++; } wad_base[m] = 0; }
         big_shots = argc > 2 ? argv[2] : 0;
+        if (argc > 3) { int k = 0; while (argv[3][k] && k < 255) { st_dir[k] = argv[3][k]; k++; } st_dir[k] = 0; }
         uint32_t h = 0; reset_state();
         if (run_one(0, &h)) fails++;
         out(fails ? "  RESULT: FAILED\n" : "  RESULT: ok\n"); sc(1, fails ? 1 : 0, 0, 0);

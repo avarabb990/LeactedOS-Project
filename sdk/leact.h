@@ -15,7 +15,7 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  4
+#define LAPP_API_VERSION  5
 #define LAPP_HDR_SIZE     64
 #define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
@@ -137,6 +137,11 @@ struct leact_api {
     int      (*storage_delete)(const char *path); /* 0 ok, -1 */
     int      (*storage_mkdir)(const char *path);  /* create directory, 0 ok */
     int      (*storage_list)(const char *path, uint32_t index, char *name, uint32_t max, int *is_dir); /* 1 entry, 0 end, -1 error */
+
+    /* ---- API version 5 (apps that use it set api_min = 5) ---- */
+    /* a large block of free RAM (not zeroed; the app may use all of it, nobody else does): returns its address and
+     * puts the size in *size, or returns 0 when the machine has too little memory (needs QEMU -m 128 or more). */
+    void    *(*huge_mem)(uint32_t *size);
 };
 
 /* Every app defines exactly one entry point with this macro. */

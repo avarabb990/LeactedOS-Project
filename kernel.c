@@ -2214,6 +2214,24 @@ static int x_storage_list(const char *path, u32 index, char *name, u32 max, int 
     if (!x_storage_path_ok(path, 1) || !name || !max || max > 255 || !isdir) return -1;
     return fat_storage_list(path, index, name, max, isdir);
 }
+/* API v5: one big block of free RAM (above the kernel, below the top of memory) for apps that need lots of it, e.g. the Alpine VM.
+ * Only one big app runs at a time, so it is simply shared. Returns 0 (size 0) when the memory size is unknown or too small. */
+static void *x_huge_mem(u32 *size) {
+#ifdef HOST
+    static u8 *host_huge;
+    if (!host_huge) host_huge = calloc(1, 96u << 20);
+    if (size) *size = host_huge ? (96u << 20) : 0;
+    return host_huge;
+#else
+    u32 kb = mem_kb > 1048576u ? 1048576u : mem_kb;                  /* use at most 1 GB */
+    u32 base = ((u32)(uintptr_t)__bss_end + 0xFFFFFu) & ~0xFFFFFu;
+    u32 top = kb * 1024u;
+    if (!kb || top < base + (8u << 20)) { if (size) *size = 0; return 0; }
+    top -= 1u << 20;                                                  /* keep 1 MB spare at the very top */
+    if (size) *size = top - base;
+    return (void *)(uintptr_t)base;
+#endif
+}
 static struct leact_api xapi = {
     .size = sizeof(struct leact_api), .version = LAPP_API_VERSION,
     .rect = x_rect, .frame = x_frame, .line = x_line, .circle = x_circle, .pixel = x_pixel,
@@ -2225,6 +2243,7 @@ static struct leact_api xapi = {
     .bigfile_open = x_bigfile_open, .bigfile_size = x_bigfile_size, .bigfile_read = x_bigfile_read, .bigfile_close = x_bigfile_close,
     .storage_info = x_storage_info, .storage_read = x_storage_read, .storage_write = x_storage_write,
     .storage_delete = x_storage_delete, .storage_mkdir = x_storage_mkdir, .storage_list = x_storage_list,
+    .huge_mem = x_huge_mem,
 };
 
 /* deliver one event to the app living in window slot a */

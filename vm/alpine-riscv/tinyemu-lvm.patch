@@ -254,3 +254,28 @@ diff -u -r '--exclude=*.o' '--exclude=*.d' '--exclude=temu' '--exclude=temu_dbg'
      riscv_cpu_interp(s->cpu_state, max_exec_cycle);
  }
  
+diff --git a/riscv_cpu_template.h b/riscv_cpu_template.h
+index 5092062..d9c095c 100644
+--- a/riscv_cpu_template.h
++++ b/riscv_cpu_template.h
+@@ -152,9 +152,9 @@ static inline uintx_t glue(mulh, XLEN)(intx_t a, intx_t b)
+     uintx_t r1;
+     r1 = glue(mulhu, XLEN)(a, b);
+     if (a < 0)
+-        r1 -= a;
+-    if (b < 0)
+         r1 -= b;
++    if (b < 0)
++        r1 -= a;
+     return r1;
+ }
+ 
+@@ -163,7 +163,7 @@ static inline uintx_t glue(mulhsu, XLEN)(intx_t a, uintx_t b)
+     uintx_t r1;
+     r1 = glue(mulhu, XLEN)(a, b);
+     if (a < 0)
+-        r1 -= a;
++        r1 -= b;
+     return r1;
+ }
+ 
