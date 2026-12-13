@@ -128,15 +128,17 @@ LAPP_MAIN {
         if (state == S_KERNEL || state == S_INITRD) { load_step(); dirty = 1; return 0; }
         if (state == S_RUN) {
             uint32_t t0 = api->ticks();
-            uint32_t slice = (t0 - last_key < 400) ? 1 : 3;     /* while you type, give the desktop more of each frame; otherwise boot faster */
+            uint32_t slice = (t0 - last_key < 400) ? 2 : 8;     /* while you type, give the desktop more of each frame; otherwise boot faster */
             do {
+            uint64_t c0 = vm_cycles(vm);
             vm_run(vm, 30000);
+            if (vm_cycles(vm) == c0) break;                    /* the guest is asleep: give the rest of the frame back to the desktop */
  } while (api->ticks() - t0 < slice && !vm_powered_off(vm));
             if (vm_powered_off(vm)) state = S_OFF;
             uint32_t now = api->ticks();
             if (now - t_last >= 100) {                         /* once per second: the speed */
                 uint64_t c = vm_cycles(vm);
-                mips_x10 = (uint32_t)((c - c_last) / 10000 * 100 / (now - t_last));   /* instructions per 10 ms -> MIPS x10 */
+                mips_x10 = (uint32_t)((c - c_last) * 100 / (now - t_last) / 100000);   /* instructions per second / 100000 = MIPS x10 */
                 c_last = c; t_last = now;
             }
             dirty = 1;
