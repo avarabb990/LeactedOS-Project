@@ -53,6 +53,7 @@ struct VM {
     RISCVCPUState *cpu_state;
     uint64_t ram_size;
     uint64_t timecmp;
+    uint32_t idle_hits;                 /* times vm_run found the guest asleep */
     uint64_t idle_skip;                 /* guest time added by skipping idle periods (wfi) */
     uint32_t plic_pending_irq, plic_served_irq;
     IRQSignal plic_irq[32];             /* IRQ 0 is not used */
@@ -798,15 +799,16 @@ uint64_t vm_cycles(VM *s) { return riscv_cpu_get_cycles(s->cpu_state); }
 uint64_t vm_time(VM *s) { return rtc_get_time(s); }
 
 /* run up to max_cycles instructions; when the guest sleeps, jump the guest clock to its next timer event */
+uint32_t vm_idle_hits(VM *s) { return s->idle_hits; }
 void vm_run(VM *s, int max_cycles)
 {
     RISCVCPUState *c = s->cpu_state;
     if (!(riscv_cpu_get_mip(c) & MIP_MTIP)) {
         int64_t d = (int64_t)(s->timecmp - rtc_get_time(s));
         if (d <= 0) riscv_cpu_set_mip(c, MIP_MTIP);
-        else if (riscv_cpu_get_power_down(c) && d < 100000000) { s->idle_skip += (uint64_t)d; riscv_cpu_set_mip(c, MIP_MTIP); }   /* sleeping: skip ahead to the timer (at most 10 guest seconds) */
+        else if (riscv_cpu_get_power_down(c) && d < 100000000) { s->idle_skip += (uint64_t)d; riscv_cpu_set_mip(c, MIP_MTIP); s->idle_hits++; }   /* sleeping: skip ahead to the timer (at most 10 guest seconds) */
     }
     uart_poll(s);
-    if (riscv_cpu_get_power_down(c) && !(riscv_cpu_get_mip(c) & MIP_MTIP) && s->rxq_r == s->rxq_w && !s->u_rx_ready) return;
+    if (riscv_cpu_get_power_down(c) && !(riscv_cpu_get_mip(c) & MIP_MTIP) && s->rxq_r == s->rxq_w && !s->u_rx_ready) { s->idle_hits++; return; }
     riscv_cpu_interp(c, max_cycles);
 }

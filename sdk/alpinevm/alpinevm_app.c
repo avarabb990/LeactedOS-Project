@@ -128,11 +128,12 @@ LAPP_MAIN {
         if (state == S_KERNEL || state == S_INITRD) { load_step(); dirty = 1; return 0; }
         if (state == S_RUN) {
             uint32_t t0 = api->ticks();
+            int idle_n = 0;
             uint32_t slice = (t0 - last_key < 400) ? 2 : 8;     /* while you type, give the desktop more of each frame; otherwise boot faster */
             do {
-            uint64_t c0 = vm_cycles(vm);
+            uint32_t i0 = vm_idle_hits(vm);
             vm_run(vm, 30000);
-            if (vm_cycles(vm) == c0) break;                    /* the guest is asleep: give the rest of the frame back to the desktop */
+            if (vm_idle_hits(vm) - i0 > 0 && ++idle_n >= 4) { idle_n = 0; break; }   /* the guest keeps going to sleep (idle prompt): give the rest of the frame back to the desktop */
  } while (api->ticks() - t0 < slice && !vm_powered_off(vm));
             if (vm_powered_off(vm)) state = S_OFF;
             uint32_t now = api->ticks();
