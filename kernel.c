@@ -26,10 +26,23 @@ typedef int64_t i64;
 #else
 /* freestanding libc bits the compiler may call for */
 #define NOPAT __attribute__((optimize("no-tree-loop-distribute-patterns")))
-NOPAT void *memset(void *d, int c, size_t n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
-NOPAT void *memcpy(void *d, const void *s, size_t n) { u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d; }
+/* rep movs/stos: one instruction instead of a byte loop (the desktop copies and fills megabytes every frame; this is what keeps it
+ * usable when the CPU is emulated, e.g. in QEMU without KVM) */
+NOPAT void *memset(void *d, int c, size_t n) {
+    void *r = d; u32 w = (u8)c * 0x01010101u; size_t q = n >> 2;
+    __asm__ volatile("rep stosl" : "+D"(d), "+c"(q) : "a"(w) : "memory");
+    n &= 3; __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"((u8)c) : "memory");
+    return r;
+}
+NOPAT void *memcpy(void *d, const void *s, size_t n) {
+    void *r = d; size_t q = n >> 2;
+    __asm__ volatile("rep movsl" : "+D"(d), "+S"(s), "+c"(q) : : "memory");
+    n &= 3; __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+    return r;
+}
 NOPAT void *memmove(void *d, const void *s, size_t n) {
     u8 *p = d; const u8 *q = s;
+    if (p < q && (size_t)(q - p) >= 4) return memcpy(d, s, n);          /* forward copy, words never overlap themselves */
     if (p < q) { while (n--) *p++ = *q++; }
     else { p += n; q += n; while (n--) *--p = *--q; }
     return d;
@@ -259,9 +272,14 @@ static inline void pset(int x, int y, u32 c) {
 static void rect(int x, int y, int w, int h, u32 c) {
     int x0 = x < clx0 ? clx0 : x, y0 = y < cly0 ? cly0 : y;
     int x1 = x + w > clx1 ? clx1 : x + w, y1 = y + h > cly1 ? cly1 : y + h;
+    int n = x1 - x0;
+    if (n <= 0) return;
     for (int j = y0; j < y1; j++) {
-        u32 *row = &back[j * W];
-        for (int i = x0; i < x1; i++) row[i] = c;
+        u32 *row = &back[j * W + x0];
+#ifndef HOST
+        if (n > 6) { u32 *d = row; int k = n; __asm__ volatile("rep stosl" : "+D"(d), "+c"(k) : "a"(c) : "memory"); continue; }
+#endif
+        for (int i = 0; i < n; i++) row[i] = c;
     }
 }
 static void frame(int x, int y, int w, int h, u32 c) {
