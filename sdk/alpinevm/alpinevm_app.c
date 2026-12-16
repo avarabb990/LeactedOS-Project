@@ -13,8 +13,10 @@
 #define WIN_W (COLS * CW)
 #define WIN_H (ROWS * CH + 14)
 #define KERNEL_PATH "ALPINE/KERNEL.IMG"
-#define INITRD_PATH "ALPINE/INITRD.GZ"
-#define CMDLINE "console=ttyS0 earlycon=sbi keep_bootcon quiet loglevel=3 rdinit=/init random.trust_bootloader=on"
+#define INITRD_PATH "ALPINE/INITRD.GZ"        /* gzip cpio (slower boot) */
+#define INITRD_RAW  "ALPINE/INITRD.CPI"       /* the same cpio, not compressed: skips ~140M guest instructions of unpacking */
+static const char *initrd_path = INITRD_PATH;
+#define CMDLINE "console=ttyS0 earlycon=sbi keep_bootcon quiet loglevel=3 rdinit=/init random.trust_bootloader=on initcall_blacklist=trace_eval_init"
 #define CHUNK (1u << 20)
 
 enum { S_START, S_NOFILES, S_NORAM, S_KERNEL, S_INITRD, S_RUN, S_OFF, S_FAIL };
@@ -81,12 +83,12 @@ static void fail(const char *m) { state = S_FAIL; fail_msg = m; }
 static int start_vm(void) {
     uint32_t seed[8]; for (int i = 0; i < 8; i++) seed[i] = A->rand() ^ (A->ticks() * 2654435761u);
     huge = A->huge_mem(&huge_size);
-    if (!huge || huge_size < (72u << 20)) { state = S_NORAM; return 0; }
+    if (!huge || huge_size < (132u << 20)) { state = S_NORAM; return 0; }
     uint32_t ints = 0, isdir = 0; (void)ints;
     int d1 = 0, d2 = 0;
-    if (A->storage_info(KERNEL_PATH, &kernel_size, &d1) != 0 || d1 || A->storage_info(INITRD_PATH, &initrd_size, &d2) != 0 || d2) { state = S_NOFILES; return 0; }
+    if (A->storage_info(KERNEL_PATH, &kernel_size, &d1) != 0 || d1 || (A->storage_info(INITRD_RAW, &initrd_size, &d2) == 0 ? (initrd_path = INITRD_RAW, 0) : A->storage_info(INITRD_PATH, &initrd_size, &d2)) != 0 || d2) { state = S_NOFILES; return 0; }
     (void)isdir;
-    guest_mb = huge_size >= (140u << 20) ? 96 : 64;
+    guest_mb = 128;                                   /* 96 MB is not enough once the initramfs is not compressed */
     if (kernel_size < 4096 || kernel_size > (48u << 20) || initrd_size < 1024 || initrd_size > (16u << 20)) { fail("kernel or initramfs file has a strange size"); return 0; }
     vmrt_set_big(huge, huge_size);
     vm = vm_create(guest_mb, fw_blob, sizeof fw_blob, tx, 0, seed);
@@ -106,14 +108,15 @@ static void load_step(void) {                         /* one megabyte per frame,
     } else {
         uint32_t off = (vm_ram_size(vm) - ((initrd_size + 4095) & ~4095u) - (1u << 20)) & ~4095u;
         uint32_t n = initrd_size - loaded < CHUNK ? initrd_size - loaded : CHUNK;
-        int r = A->storage_read(INITRD_PATH, loaded, ram + off + loaded, n);
-        if (r != (int)n) { fail("could not read ALPINE/INITRD.GZ"); return; }
+        int r = A->storage_read(initrd_path, loaded, ram + off + loaded, n);
+        if (r != (int)n) { fail("could not read the initramfs file"); return; }
         loaded += n;
         if (loaded >= initrd_size) { vm_boot(vm, kernel_size, off, initrd_size, CMDLINE); state = S_RUN; }
     }
 }
 
 static uint32_t t_start, t_last, mips_x10, last_key;
+static int booted;                                   /* the shell prompt has been seen */
 static uint64_t c_last;
 
 LAPP_MAIN {
@@ -129,7 +132,8 @@ LAPP_MAIN {
         if (state == S_RUN) {
             uint32_t t0 = api->ticks();
             int idle_n = 0;
-            uint32_t slice = (t0 - last_key < 400) ? 2 : 8;     /* while you type, give the desktop more of each frame; otherwise boot faster */
+            if (!booted) for (int r = 0; r < ROWS; r++) if (scr[r][0] == '/' && scr[r][1] == ' ' && scr[r][2] == '#') booted = 1;
+            uint32_t slice = !booted ? 20 : (t0 - last_key < 400) ? 2 : 8;   /* booting: mostly emulate (the desktop is slow for a minute); afterwards favour the desktop */     /* while you type, give the desktop more of each frame; otherwise boot faster */
             do {
             uint32_t i0 = vm_idle_hits(vm);
             vm_run(vm, 30000);
@@ -170,7 +174,7 @@ LAPP_MAIN {
         char b[96]; int n = 0;
         const char *msg = 0;
         if (state == S_NORAM) msg = "Not enough free RAM: start QEMU with -m 256 or more (needs API 5).";
-        else if (state == S_NOFILES) msg = "Alpine files not found. Put ALPINE/KERNEL.IMG and ALPINE/INITRD.GZ on a FAT disk.";
+        else if (state == S_NOFILES) msg = "Alpine files not found. Put ALPINE/KERNEL.IMG and ALPINE/INITRD.CPI on a FAT disk.";
         else if (state == S_FAIL) msg = fail_msg;
         else if (state == S_START) msg = "Starting...";
         if (msg) { api->text(8, 10, msg, 0xFFD060); }
