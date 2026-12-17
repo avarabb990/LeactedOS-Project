@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeactedOS downloads</title>
+<meta name="claude:search" content="A retro download page for LeactedOS, a hobby operating system, styled like an early-2000s desktop with blue title-bar windows, a green Start button and a taskbar. It lists the latest ISO, older versions, features, and the QEMU command to run it, with links to the GitHub repo.">
+<style>
+/* Layout idea: a retro desktop (sky + green hill) with beige windows stacked in the middle and a fixed taskbar. Not affiliated with Microsoft. */
+:root{
+  --blue-1:#0a5be6; --blue-2:#3a93ff; --blue-dark:#0831d9; --face:#ece9d8; --face-2:#fffffe; --line:#aca899;
+  --green-1:#3c9a3c; --green-2:#58c458; --text:#111; --link:#0033cc; --red:#d9482b;
+  --ui:Tahoma,"Segoe UI",Verdana,sans-serif; --mono:"Lucida Console",Consolas,"Courier New",monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.45 var(--ui);color:var(--text);min-height:100vh;padding:28px 14px 64px;
+  background:
+    radial-gradient(ellipse 120% 38% at 30% 100%,#4fa23a 0 60%,transparent 61%),
+    radial-gradient(ellipse 100% 30% at 85% 100%,#3a8a2b 0 60%,transparent 61%),
+    linear-gradient(#2a6fe0 0%,#6aa9f2 45%,#bfdcff 75%,#d9eaff 100%);
+  background-attachment:fixed}
+a{color:var(--link)}
+a:focus-visible,button:focus-visible{outline:2px dotted #000;outline-offset:2px}
+.stack{max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.win{background:var(--face);border:3px solid var(--blue-dark);border-top:0;border-radius:9px 9px 3px 3px;box-shadow:4px 6px 0 rgba(0,0,40,.28),0 0 0 1px #00197a}
+.title{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;color:#fff;font-weight:700;font-size:14px;text-shadow:1px 1px 0 #0a2a8a;
+  background:linear-gradient(#3f8cff 0%,#0a5be6 12%,#0a52d8 80%,#0b45c4 100%);border:3px solid var(--blue-dark);border-bottom:0;border-radius:9px 9px 0 0;margin:0 -3px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.title .ico{width:16px;height:16px;background:var(--green-2);border:1px solid #1b5e1b;border-radius:3px;flex:none;display:grid;place-items:center;font:700 11px var(--ui);color:#fff;text-shadow:none}
+.title h1,.title h2{font:700 14px var(--ui);margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctl{display:flex;gap:3px}
+.ctl span{width:21px;height:21px;border:1px solid #fff;border-radius:4px;display:grid;place-items:center;font:700 12px/1 var(--ui);color:#fff;
+  background:linear-gradient(#5aa0ff,#1f62e8);text-shadow:none}
+.ctl .x{background:linear-gradient(#e98a6c,var(--red))}
+.menubar{display:flex;gap:2px;padding:2px 4px;border-bottom:1px solid var(--line);background:var(--face);flex-wrap:wrap}
+.menubar a{color:var(--text);text-decoration:none;padding:2px 8px}
+.menubar a:hover{background:#316ac5;color:#fff}
+.body{padding:16px}
+.inset{background:var(--face-2);border:2px solid;border-color:#7f7d70 #fff #fff #7f7d70;padding:14px}
+.btn{display:inline-block;font:700 14px var(--ui);color:#000;text-decoration:none;padding:7px 18px;cursor:pointer;
+  background:linear-gradient(#fff,#ecebe5 85%,#d6d0c5);border:1px solid #003c74;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.8)}
+.btn:hover{box-shadow:inset 0 0 0 2px #f8b636}
+.btn.go{background:linear-gradient(#7fd77f,var(--green-1));color:#fff;text-shadow:1px 1px 0 #1b5e1b;border-color:#1b5e1b;padding:11px 26px;font-size:17px}
+.btn.go:hover{box-shadow:inset 0 0 0 2px #f8e36a}
+h3{margin:0 0 6px;font-size:15px}
+</style>
+
+<style>
+.hero{display:grid;grid-template-columns:1fr;gap:16px}
+.hero .big{font:700 34px/1.1 var(--ui);color:#0a2a8a;margin:0 0 4px;letter-spacing:-.01em}
+.hero .big em{font-style:normal;color:var(--green-1)}
+.hero p{margin:0 0 12px;max-width:60ch}
+.cta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0 8px}
+.meta{color:#555;font-size:12px}
+.shot{aspect-ratio:16/10;background:linear-gradient(#245edb,#4f8ff0);border:2px solid #003c74;display:grid;place-items:center;color:#fff;text-align:center;padding:12px;font-weight:700;text-shadow:1px 1px 0 #0a2a8a}
+.shot small{display:block;font-weight:400;opacity:.9}
+@media (min-width:720px){.hero{grid-template-columns:1.25fr 1fr;align-items:center}}
+</style>
+<div class="stack">
+<main style="display:contents">
+
+<section class="win" id="home" aria-labelledby="t1">
+  <div class="title"><span class="ico">L</span><h1 id="t1">LeactedOS - Download</h1><div class="ctl" aria-hidden="true"><span>_</span><span>&#9633;</span><span class="x">x</span></div></div>
+  <div class="menubar"><a href="#download">Download</a><a href="#features">Features</a><a href="#versions">Versions</a><a href="#run">Run it</a><a href="https://github.com/avarabb990/LeactedOS-Project">GitHub</a></div>
+  <div class="body hero">
+    <div>
+      <p class="big">Leacted<em>OS</em></p>
+      <p>A hobby operating system built from scratch, growing from an unusable OS into a useful one. It has a desktop, a browser, networking, sound and a small app store.</p>
+      <div class="cta">
+        <a class="btn go" id="download" href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v30-archive.iso">Download v30 "Archive" (.iso)</a>
+        <a class="btn" href="https://github.com/avarabb990/LeactedOS-Project">View source on GitHub</a>
+      </div>
+      <div class="meta">Latest version: v30 "Archive" &middot; Free and open source (MIT license)</div>
+    </div>
+    <div class="shot" role="img" aria-label="Screenshot placeholder"><div>Screenshot goes here<small>Add a PNG of the desktop and swap this box for an image</small></div></div>
+  </div>
+</section>
+
+<style>
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.feat .inset h3{color:#0a2a8a;border-bottom:1px solid var(--line);padding-bottom:4px}
+.feat ul{margin:0;padding-left:18px}
+.feat li{margin:2px 0}
+</style>
+<section class="win" id="features" aria-labelledby="t2">
+  <div class="title"><span class="ico">i</span><h2 id="t2">What's inside - Properties</h2><div class="ctl" aria-hidden="true"><span>_</span><span>&#9633;</span><span class="x">x</span></div></div>
+  <div class="body feat">
+    <div class="inset"><h3>Desktop</h3><ul><li>Terminal</li><li>File Manager (FAT12/16/32 and LeactedFS)</li><li>Notepad and Calculator</li><li>Task Manager and Settings</li><li>Login screen with passwords</li></ul></div>
+    <div class="inset"><h3>Internet</h3><ul><li>Built-in browser with CSS, JavaScript and forms</li><li>BMP, GIF, PNG and JPEG images</li><li>RTL8139 driver, DHCP, DNS, TCP, HTTP</li><li>TLS 1.2 client</li></ul></div>
+    <div class="inset"><h3>Apps and games</h3><ul><li>App Store and <code>leact-get</code></li><li>Minesweeper, Tetris, Snake</li><li>DOOM</li><li>ClassiCube port (offline singleplayer)</li><li>Leacted3D software renderer</li></ul></div>
+    <div class="inset"><h3>System</h3><ul><li>Intel AC97 sound</li><li>Recovery mode</li><li>Blue screen for errors</li><li>Installer app for disk installs</li></ul></div>
+  </div>
+</section>
+
+<style>
+.tbl{width:100%;border-collapse:collapse;background:var(--face-2);border:2px solid;border-color:#7f7d70 #fff #fff #7f7d70}
+.tbl th{background:linear-gradient(#fff,#e6e3d6);text-align:left;padding:5px 10px;border:1px solid var(--line);font-weight:400}
+.tbl td{padding:6px 10px;border-bottom:1px solid #ece9d8;vertical-align:top}
+.tbl tr:hover td{background:#e8f0ff}
+.tbl .new{font-size:11px;background:var(--green-1);color:#fff;padding:1px 6px;border-radius:8px;margin-left:6px}
+.scroll{overflow-x:auto}
+.tbl td:last-child a{margin-right:10px;white-space:nowrap}
+</style>
+<section class="win" id="versions" aria-labelledby="t3">
+  <div class="title"><span class="ico">V</span><h2 id="t3">Versions - releases</h2><div class="ctl" aria-hidden="true"><span>_</span><span>&#9633;</span><span class="x">x</span></div></div>
+  <div class="body">
+    <div class="scroll">
+    <table class="tbl">
+      <thead><tr><th>Version</th><th>Notes</th><th>Download</th></tr></thead>
+      <tbody>
+        <tr><td><b>v30 "Archive"</b><span class="new">Latest</span></td><td>FAT storage and ClassiCube saves</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v30-archive.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v30-archive.bin">.bin</a></td></tr>
+        <tr><td><b>v27 "Blocky"</b></td><td>Earlier release</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v27-blocky.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v27-blocky.bin">.bin</a></td></tr>
+        <tr><td><b>v26 "Mousey"</b></td><td>Earlier release</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v26-mousey.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v26-mousey.bin">.bin</a></td></tr>
+        <tr><td><b>v13</b></td><td>Older release</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v13.iso">.iso</a></td></tr>
+        <tr><td><b>v3</b></td><td>Early version</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v3.bin">.bin</a></td></tr>
+        <tr><td><b>v1 "Original"</b></td><td>Where it all started</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v1-original.bin">.bin</a></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="meta" style="margin:10px 0 0">All files live in the <a href="https://github.com/avarabb990/LeactedOS-Project/tree/HEAD/releases">releases folder</a> on GitHub. There may be more versions there than listed here.</p>
+  </div>
+</section>
+
+<style>
+.cmd{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.cmd pre{flex:1;min-width:0;margin:0;background:#000;color:#c0ffc0;font:12.5px/1.5 var(--mono);padding:12px;overflow-x:auto;border:2px solid;border-color:#7f7d70 #fff #fff #7f7d70;white-space:pre-wrap;word-break:break-all}
+.steps{margin:0 0 14px;padding-left:20px}
+.steps li{margin:3px 0}
+#copied{font-size:12px;color:var(--green-1);min-height:1em;margin-top:6px}
+</style>
+<section class="win" id="run" aria-labelledby="t4">
+  <div class="title"><span class="ico">&gt;</span><h2 id="t4">Run it in QEMU - Command Prompt</h2><div class="ctl" aria-hidden="true"><span>_</span><span>&#9633;</span><span class="x">x</span></div></div>
+  <div class="body">
+    <ol class="steps">
+      <li>Install <a href="https://www.qemu.org/download/">QEMU</a>.</li>
+      <li>Download the v30 ISO above and put it in a <code>releases</code> folder.</li>
+      <li>Optional: make a 64 MB disk with <code>qemu-img create -f raw disk.img 64M</code> so you can install with the Installer app.</li>
+      <li>Run this command:</li>
+    </ol>
+    <div class="cmd">
+      <pre id="cmd">qemu-system-i386 -cdrom releases/leacteos-v30-archive.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide</pre>
+      <button class="btn" id="copy" type="button">Copy</button>
+    </div>
+    <div id="copied" aria-live="polite"></div>
+    <p class="meta" style="margin:8px 0 0">The <code>disk.img</code> part is optional for a basic run. Building from source? See <a href="https://github.com/avarabb990/LeactedOS-Project/blob/HEAD/BUILDING.md">BUILDING.md</a>.</p>
+  </div>
+</section>
+
+<p style="text-align:center;color:#06307a;font-size:12px;margin:0;text-shadow:0 1px 0 rgba(255,255,255,.6)">LeactedOS is a hobby project made by avarabb990. This page is a fan-made retro design and is not affiliated with or endorsed by Microsoft.</p>
+
+</main>
+</div>
+
+<style>
+.taskbar{position:fixed;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;gap:8px;z-index:10;
+  background:linear-gradient(#3d86f5 0%,#245edb 10%,#1f55cf 85%,#1941a5 100%);border-top:2px solid #5b9bff;box-shadow:0 -2px 6px rgba(0,0,60,.25)}
+.start{height:100%;padding:0 22px 0 14px;display:flex;align-items:center;gap:8px;cursor:pointer;color:#fff;font:italic 700 20px var(--ui);text-shadow:1px 1px 0 #1b4a1b;
+  background:linear-gradient(#5ccf5c,#3c9a3c 50%,#2f8a2f);border:0;border-radius:0 14px 14px 0;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),2px 0 4px rgba(0,0,0,.3)}
+.start:hover{filter:brightness(1.08)}
+.start b{width:18px;height:18px;border-radius:50%;background:#fff;color:#2f8a2f;font:700 13px/18px var(--ui);text-align:center;text-shadow:none;font-style:normal}
+.tasks{display:flex;gap:4px;flex:1;min-width:0;overflow:hidden}
+.tasks a{color:#fff;text-decoration:none;font-size:13px;padding:5px 12px;white-space:nowrap;border-radius:3px;border:1px solid #0d3a9c;background:linear-gradient(#4d8ef7,#2a62d8)}
+.tasks a:hover{background:linear-gradient(#6aa4ff,#3a74ea)}
+.tray{height:100%;padding:0 14px;display:flex;align-items:center;color:#fff;font-size:13px;background:linear-gradient(#17a0f5,#0f7fd8);border-left:2px solid #0b4fb0}
+.menu{position:fixed;left:0;bottom:40px;width:300px;z-index:11;display:none;border:2px solid #0831d9;border-radius:8px 8px 0 0;overflow:hidden;box-shadow:4px -4px 0 rgba(0,0,40,.25)}
+.menu.open{display:block}
+.menu header{background:linear-gradient(#3f8cff,#0a52d8);color:#fff;font:700 16px var(--ui);padding:12px;text-shadow:1px 1px 0 #0a2a8a}
+.menu ul{list-style:none;margin:0;padding:6px;background:#fff}
+.menu a{display:block;padding:8px 10px;color:#000;text-decoration:none;font-size:14px}
+.menu a:hover{background:#316ac5;color:#fff}
+@media (max-width:560px){.tasks{display:none}.tray{margin-left:auto}}
+</style>
+<div class="menu" id="menu">
+  <header>LeactedOS</header>
+  <ul>
+    <li><a href="#download">Download latest</a></li>
+    <li><a href="#versions">All versions</a></li>
+    <li><a href="#run">Run in QEMU</a></li>
+    <li><a href="https://github.com/avarabb990/LeactedOS-Project">Source on GitHub</a></li>
+    <li><a href="https://github.com/avarabb990/LeactedOS-Project/blob/HEAD/README.md">Read the README</a></li>
+  </ul>
+</div>
+<div class="taskbar">
+  <button class="start" id="start" type="button" aria-expanded="false" aria-controls="menu"><b>L</b>start</button>
+  <nav class="tasks" aria-label="Sections"><a href="#home">Download</a><a href="#features">Properties</a><a href="#versions">Versions</a><a href="#run">Command Prompt</a></nav>
+  <div class="tray" id="clock">12:00 PM</div>
+</div>
+
+<script>
+(function(){
+  var menu=document.getElementById('menu'),start=document.getElementById('start');
+  function setOpen(o){menu.classList.toggle('open',o);start.setAttribute('aria-expanded',o)}
+  start.addEventListener('click',function(e){e.stopPropagation();setOpen(!menu.classList.contains('open'))});
+  document.addEventListener('click',function(e){if(!menu.contains(e.target))setOpen(false)});
+  menu.addEventListener('click',function(){setOpen(false)});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')setOpen(false)});
+  function tick(){var d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
+  tick();setInterval(tick,15000);
+  document.getElementById('copy').addEventListener('click',function(){
+    var t=document.getElementById('cmd').textContent,out=document.getElementById('copied');
+    try{navigator.clipboard.writeText(t).then(function(){out.textContent='Copied to clipboard.'},function(){out.textContent='Copy blocked. Select the text and press Ctrl+C.'})}
+    catch(e){out.textContent='Copy blocked. Select the text and press Ctrl+C.'}
+  });
+})();
+</script>
+</body>
+</html>
