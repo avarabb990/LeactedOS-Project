@@ -194,3 +194,8 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * The updated ClassiCube package requires API 4; boot the v30 kernel before installing it on an older v29 system.
 * Release files: `releases/leacteos-v30-archive.bin` and `releases/leacteos-v30-archive.iso`.
 
+
+## New website Windows XP themed
+*the website is powered By Github Pages
+*website at https://avarabb990.github.io/LeactedOS-Project/
+*With a Windows XP theme that looks like lindowsos or linspireos 
