@@ -196,6 +196,6 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 
 
 ## New website Windows XP themed
-*the website is powered By Github Pages
-*website at https://avarabb990.github.io/LeactedOS-Project/
-*With a Windows XP theme that looks like lindowsos or linspireos 
+* the website is powered By Github Pages
+* website at https://avarabb990.github.io/LeactedOS-Project/
+* With a Windows XP theme that looks like lindowsos or linspireos 
