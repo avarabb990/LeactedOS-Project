@@ -1,5 +1,5 @@
 # LeactedOS-Project
-LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable OS 
+LeactedOS a Hobby OS made from scatch starting from a unuseable OS to a useable OS Fully Ai coded useing claude 
 
 ## Run it
 ```
