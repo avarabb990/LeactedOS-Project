@@ -140,6 +140,37 @@ static int a_storage_delete(const char *p) { (void)p; return -1; }
 static int a_storage_mkdir(const char *p) { (void)p; return 0; }
 static int a_storage_list(const char *p, uint32_t i, char *n, uint32_t m, int *d) { (void)p; (void)i; (void)n; (void)m; (void)d; return 0; }
 
+
+/* ---- a tiny fake internet for the network API: one name (example.test) and one web server on port 80 ---- */
+static int f_open, f_state, f_have_req, f_sent, f_closed, f_conns;
+static char f_req[512]; static int f_reqn;
+static const char f_resp[] = "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 20\r\n\r\nHELLO-FROM-FAKE-NET\n";
+static int a_net_up(void) { return 1; }
+static int a_dns_lookup(const char *n, uint32_t *ip) {
+    const char *w = "example.test"; int i = 0; while (w[i] && n[i] == w[i]) i++;
+    if (w[i] || n[i]) return -1;
+    *ip = 0x5DB8D822; return 1;
+}
+static int a_tcp_connect(uint32_t ip, uint16_t port) {
+    if (f_open || ip != 0x5DB8D822 || port != 80) return -1;
+    f_open = 1; f_state = 0; f_reqn = 0; f_have_req = 0; f_sent = 0; f_closed = 0; f_conns++; return 1;
+}
+static int a_tcp_state(int h) { (void)h; if (!f_open) return 2; if (f_state == 0) f_state = 1; return f_state; }
+static int a_tcp_send(int h, const void *b, int n) {
+    (void)h; const char *c = b; if (!f_open) return -1;
+    for (int i = 0; i < n && f_reqn < (int)sizeof f_req - 1; i++) f_req[f_reqn++] = c[i];
+    f_req[f_reqn] = 0;
+    for (int i = 0; i + 3 < f_reqn; i++) if (f_req[i] == '\r' && f_req[i+1] == '\n' && f_req[i+2] == '\r' && f_req[i+3] == '\n') f_have_req = 1;
+    return n;
+}
+static int a_tcp_recv(int h, void *b, int n) {
+    (void)h; if (!f_open || !f_have_req) return 0;
+    int left = (int)sizeof f_resp - 1 - f_sent, k = left < n ? left : (n < 7 ? n : 7);   /* small pieces: exercises segmentation */
+    char *d = b; for (int i = 0; i < k; i++) d[i] = f_resp[f_sent + i]; f_sent += k; return k;
+}
+static int a_tcp_eof(int h) { (void)h; return f_open && f_have_req && f_sent >= (int)sizeof f_resp - 1; }
+static void a_tcp_close(int h) { (void)h; f_closed = 1; f_open = 0; }
+
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
     a_rect, a_frame, a_line, a_circle, a_pixel, a_text, a_text_scaled, a_button, a_blit,
@@ -150,6 +181,7 @@ static struct leact_api api = {
     a_mouse_capture, a_mouse_rel, a_mouse_buttons, a_mouse_wheel,
     a_storage_info, a_storage_read, a_storage_write, a_storage_delete, a_storage_mkdir, a_storage_list,
     a_huge_mem,
+    a_net_up, a_dns_lookup, a_tcp_connect, a_tcp_state, a_tcp_send, a_tcp_recv, a_tcp_eof, a_tcp_close,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
@@ -406,6 +438,13 @@ static uint32_t scenario_alpine(const char *shots) {
     for (t = 0; t < 600; t++) { tick_n(1); if ((t & 15) == 0) { redraw(); if (has("apk-tools")) break; } }
     redraw(); out("  ticks to apk reply: "); outn(t); out("\n"); if (shots) shot(shots, 1);
     CHECK(has("apk-tools 3.0.11") && has("riscv64"));
+    if (has("Network: type")) {                                     /* the initramfs carries the network modules: switch the network on, fetch a page from the fake internet */
+        const char *c2 = "net-up && wget -qO- http://example.test/\n";
+        for (int i = 0; c2[i]; i++) send(EV_KEY, 0, 0, c2[i]);
+        for (t = 0; t < 4000; t++) { tick_n(1); if ((t & 15) == 0) { redraw(); if (has("HELLO-FROM-FAKE-NET")) break; } }
+        redraw(); out("  ticks to web reply: "); outn(t); out("\n"); if (shots) shot(shots, 2);
+        CHECK(has("HELLO-FROM-FAKE-NET") && f_conns == 1 && f_req[0] == 'G');
+    }
     send(EV_CLOSE, 0, 0, 0);
     return 0;
 }

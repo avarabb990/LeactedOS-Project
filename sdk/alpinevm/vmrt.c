@@ -78,3 +78,14 @@ int vprintf(const char *f, va_list ap) { (void)f; (void)ap; return 0; }
 int vfprintf(void *s, const char *f, va_list ap) { (void)s; (void)f; (void)ap; return 0; }
 void abort(void) { for (;;) __asm__ volatile("hlt"); }
 void exit(int c) { (void)c; for (;;) __asm__ volatile("hlt"); }
+
+/* virtio.c also contains a PCI transport; we only use MMIO, so these are never called */
+int snprintf(char *b, unsigned long n, const char *f, ...) { if (n) b[0] = 0; return 0; }
+void *pci_register_device(void) { return 0; }
+void pci_device_set_config16(void) {}
+void pci_device_set_config8(void) {}
+int pci_add_capability(void) { return -1; }
+void *pci_device_get_irq(void) { return 0; }
+void *pci_device_get_mem_map(void) { return 0; }
+void *pci_register_bar(void) { return 0; }
+void *pci_device_get_dma_ptr(void) { return 0; }

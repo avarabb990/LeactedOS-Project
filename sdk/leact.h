@@ -15,7 +15,7 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  5
+#define LAPP_API_VERSION  6
 #define LAPP_HDR_SIZE     64
 #define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
@@ -142,6 +142,16 @@ struct leact_api {
     /* a large block of free RAM (not zeroed; the app may use all of it, nobody else does): returns its address and
      * puts the size in *size, or returns 0 when the machine has too little memory (needs QEMU -m 128 or more). */
     void    *(*huge_mem)(uint32_t *size);
+    /* API v6: network.  IPv4 addresses are plain numbers, a.b.c.d = (a<<24)|(b<<16)|(c<<8)|d.  The machine has to have a network
+     * connection (net_up() != 0).  Shared with the rest of the OS: at most 4 TCP connections for everybody, one DNS lookup at a time. */
+    int      (*net_up)(void);
+    int      (*dns_lookup)(const char *name, uint32_t *ip);          /* call again every frame with the same name: 0 working, 1 done (ip set), -1 failed */
+    int      (*tcp_connect)(uint32_t ip, uint16_t port);             /* a handle >= 0, or -1 (no free connection / no network) */
+    int      (*tcp_state)(int h);                                    /* 0 connecting, 1 connected (data may still be coming), 2 closed or failed */
+    int      (*tcp_send)(int h, const void *buf, int n);             /* bytes taken (0..n; the send buffer is 4 KB), or -1 if closed */
+    int      (*tcp_recv)(int h, void *buf, int max);                 /* bytes copied out (0 if nothing is waiting) */
+    int      (*tcp_eof)(int h);                                      /* 1: the other side closed and everything was read, or the connection failed */
+    void     (*tcp_close)(int h);                                    /* done with it (graceful close; the handle is freed for you) */
 };
 
 /* Every app defines exactly one entry point with this macro. */

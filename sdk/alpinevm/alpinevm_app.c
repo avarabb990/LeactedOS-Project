@@ -3,6 +3,7 @@
  * The shell you see is the real Alpine busybox shell running in the guest; this window is only its serial console. */
 #include "../leact.h"
 #include "vm_machine.h"
+#include "alpinenet.h"
 #include "vmrt.h"
 #include "fw_blob.h"
 
@@ -80,6 +81,7 @@ static void tx(void *o, uint8_t ch) { (void)o; term_put(ch); }
 
 /* ---- boot ---- */
 static void fail(const char *m) { state = S_FAIL; fail_msg = m; }
+static void net_tx(void *o, const uint8_t *f, int n) { anet_guest_frame(f, n); }
 static int start_vm(void) {
     uint32_t seed[8]; for (int i = 0; i < 8; i++) seed[i] = A->rand() ^ (A->ticks() * 2654435761u);
     huge = A->huge_mem(&huge_size);
@@ -93,6 +95,11 @@ static int start_vm(void) {
     vmrt_set_big(huge, huge_size);
     vm = vm_create(guest_mb, fw_blob, sizeof fw_blob, tx, 0, seed);
     if (!vm) { fail("not enough memory to create the VM"); return 0; }
+    if (A->version >= 6) {                            /* guest network card + the little gateway in alpinenet.c */
+        static const uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+        vm_net_attach(vm, mac, net_tx, 0);
+        anet_init(A, vm);
+    }
     term_clear();
     state = S_KERNEL; loaded = 0;
     return 1;
@@ -140,6 +147,7 @@ LAPP_MAIN {
             if (vm_idle_hits(vm) - i0 > 0 && ++idle_n >= 4) { idle_n = 0; break; }   /* the guest keeps going to sleep (idle prompt): give the rest of the frame back to the desktop */
  } while (api->ticks() - t0 < slice && !vm_powered_off(vm));
             if (vm_powered_off(vm)) state = S_OFF;
+            if (A->version >= 6) anet_poll();
             uint32_t now = api->ticks();
             if (now - t_last >= 100) {                         /* once per second: the speed */
                 uint64_t c = vm_cycles(vm);

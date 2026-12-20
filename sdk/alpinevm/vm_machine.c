@@ -31,11 +31,15 @@
 #include "iomem.h"
 #include "riscv_cpu.h"
 #include "vm_machine.h"
+#include "virtio.h"
 
 uint64_t (*riscv_time_fn)(void *);
 void *riscv_time_opaque;
 
 
+#define VIRTIO_BASE_ADDR 0x40010000
+#define VIRTIO_SIZE      0x1000
+#define VIRTIO_IRQ       1
 #define RAM_BASE_ADDR  0x80000000
 #define CLINT_BASE_ADDR 0x02000000
 #define CLINT_SIZE      0x000c0000
@@ -64,6 +68,11 @@ struct VM {
     uint8_t rxq[256]; int rxq_r, rxq_w;
     vm_tx_fn tx; void *tx_opaque;
     uint32_t seed[8];
+    /* virtio-net (optional) */
+    int virtio_count;
+    VIRTIOBusDef vbus;
+    EthernetDevice eth;
+    vm_net_tx_fn net_tx; void *net_opaque;
 };
 typedef struct VM RISCVMachine;
 
@@ -715,6 +724,16 @@ static int riscv_build_fdt(RISCVMachine *m, uint8_t *dst,
     fdt_prop_tab_u32(s, "interrupts-extended", tab, 2);
     fdt_end_node(s); /* serial */
 
+    for (i = 0; i < m->virtio_count; i++) {
+        fdt_begin_node_num(s, "virtio", VIRTIO_BASE_ADDR + i * VIRTIO_SIZE);
+        fdt_prop_str(s, "compatible", "virtio,mmio");
+        fdt_prop_tab_u64_2(s, "reg", VIRTIO_BASE_ADDR + i * VIRTIO_SIZE, VIRTIO_SIZE);
+        tab[0] = plic_phandle;
+        tab[1] = VIRTIO_IRQ + i;
+        fdt_prop_tab_u32(s, "interrupts-extended", tab, 2);
+        fdt_end_node(s); /* virtio */
+    }
+
     
     fdt_end_node(s); /* soc */
 
@@ -770,6 +789,29 @@ VM *vm_create(uint32_t ram_mb, const uint8_t *fw, uint32_t fw_len, vm_tx_fn tx, 
     memcpy(phys_mem_get_ram_ptr(s->mem_map, RAM_BASE_ADDR, TRUE), fw, fw_len);     /* firmware at the bottom of RAM */
     return s;
 }
+/* ---- virtio-net: frames the guest sends go to net_tx, frames for the guest come in through vm_net_rx ---- */
+static void eth_write_packet(EthernetDevice *net, const uint8_t *buf, int len)
+{
+    RISCVMachine *s = net->opaque;
+    if (s->net_tx) s->net_tx(s->net_opaque, buf, len);
+}
+void vm_net_attach(VM *s, const uint8_t mac[6], vm_net_tx_fn tx, void *opaque)
+{
+    if (s->virtio_count) return;
+    s->net_tx = tx; s->net_opaque = opaque;
+    memset(&s->vbus, 0, sizeof s->vbus);
+    s->vbus.mem_map = s->mem_map;
+    s->vbus.addr = VIRTIO_BASE_ADDR;
+    s->vbus.irq = &s->plic_irq[VIRTIO_IRQ];
+    memset(&s->eth, 0, sizeof s->eth);
+    memcpy(s->eth.mac_addr, mac, 6);
+    s->eth.write_packet = eth_write_packet;
+    s->eth.opaque = s;
+    virtio_net_init(&s->vbus, &s->eth);
+    s->virtio_count = 1;
+}
+int vm_net_can_rx(VM *s) { return s->virtio_count && s->eth.device_can_write_packet && s->eth.device_can_write_packet(&s->eth); }
+void vm_net_rx(VM *s, const uint8_t *frame, int len) { if (vm_net_can_rx(s)) s->eth.device_write_packet(&s->eth, frame, len); }
 uint8_t *vm_ram(VM *s) { return phys_mem_get_ram_ptr(s->mem_map, RAM_BASE_ADDR, TRUE); }
 uint32_t vm_ram_size(VM *s) { return (uint32_t)s->ram_size; }
 

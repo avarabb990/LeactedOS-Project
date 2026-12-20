@@ -14,4 +14,9 @@ void vm_run(VM *s, int max_cycles);
 int vm_powered_off(VM *s);
 uint64_t vm_cycles(VM *s);
 uint64_t vm_time(VM *s);
+/* virtio-net: call after vm_create, before vm_boot.  tx is called with every Ethernet frame the guest sends. */
+typedef void (*vm_net_tx_fn)(void *opaque, const uint8_t *frame, int len);
+void vm_net_attach(VM *s, const uint8_t mac[6], vm_net_tx_fn tx, void *opaque);
+int vm_net_can_rx(VM *s);               /* the guest has a free receive buffer */
+void vm_net_rx(VM *s, const uint8_t *frame, int len);
 #endif

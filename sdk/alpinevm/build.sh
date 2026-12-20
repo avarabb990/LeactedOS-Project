@@ -23,9 +23,9 @@ CF="-m32 -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -fno-stack-protector
   -I$here/shim -I$here -I$work/tinyemu -I$root/sdk -isystem $root/sdk/doom/libc -isystem $(gcc -print-file-name=include) -D_GNU_SOURCE -DCONFIG_RISCV_MAX_XLEN=64 $AVM_EXTRA"
 gcc $CF -DMAX_XLEN=64 -c riscv_cpu.c -o "$work/out/cpu64.o"
 gcc $CF -DMAX_XLEN=32 -c riscv_cpu.c -o "$work/out/cpu32.o"
-for f in softfp cutils iomem; do gcc $CF -c $f.c -o "$work/out/$f.o"; done
-for f in vm_machine vmrt alpinevm_app; do gcc $CF -c "$here/$f.c" -o "$work/out/$f.o"; done
+for f in softfp cutils iomem virtio; do gcc $CF -c $f.c -o "$work/out/$f.o"; done
+for f in vm_machine vmrt alpinenet alpinevm_app; do gcc $CF -c "$here/$f.c" -o "$work/out/$f.o"; done
 ld -m elf_i386 --no-warn-rwx-segments -nostdlib -q -T "$root/sdk/app.ld" "$work/out"/*.o -o "$work/out/alpinevm.elf"
 mkdir -p "$root/sdk/out"
-python3 "$root/tools/mkapp.py" "$work/out/alpinevm.elf" -o "$root/sdk/out/alpinevm.lapp" --name "LeactedOS Alpine" --size 640x294 --big --api 5
+python3 "$root/tools/mkapp.py" "$work/out/alpinevm.elf" -o "$root/sdk/out/alpinevm.lapp" --name "LeactedOS Alpine" --size 640x294 --big --api 6
 ls -l "$root/sdk/out/alpinevm.lapp"

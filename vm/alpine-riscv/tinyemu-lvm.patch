@@ -279,3 +279,16 @@ index 5092062..d9c095c 100644
      return r1;
  }
  
+diff --git a/virtio.c b/virtio.c
+index 8d07f44..9b52f8d 100644
+--- a/virtio.c
++++ b/virtio.c
+@@ -93,7 +93,7 @@
+ 
+ #define MAX_QUEUE 8
+ #define MAX_CONFIG_SPACE_SIZE 256
+-#define MAX_QUEUE_NUM 16
++#define MAX_QUEUE_NUM 256   /* 16 is too small for virtio-net: Linux needs 19 free slots to wake the TX queue */
+ 
+ typedef struct {
+     uint32_t ready; /* 0 or 1 */

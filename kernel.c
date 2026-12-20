@@ -2234,6 +2234,54 @@ static int x_storage_list(const char *path, u32 index, char *name, u32 max, int 
 }
 /* API v5: one big block of free RAM (above the kernel, below the top of memory) for apps that need lots of it, e.g. the Alpine VM.
  * Only one big app runs at a time, so it is simply shared. Returns 0 (size 0) when the memory size is unknown or too small. */
+/* API v6: network for apps (thin wrappers around net.h; every handle belongs to the app that opened it) */
+static int xtcp_owner[NT] = {-1, -1, -1, -1}, xtcp_closing[NT];
+static int xdns_owner = -1; static char xdns_name[64];
+static int x_net_up(void) { return net_ip != 0; }
+static int x_tcp_ok(int h) { return xcur >= 0 && h >= 0 && h < NT && xtcp_owner[h] == xcur && tcps[h].used; }
+static int x_dns_lookup(const char *name, u32 *ip) {
+    if (xcur < 0 || !name || !ip || !net_ip) return -1;
+    if (xdns_owner != xcur || kstrcmp(xdns_name, name)) {
+        if (dns_state == 1 && xdns_owner >= 0) return 0;              /* another lookup is running: wait for it */
+        kstrcpy(xdns_name, name, sizeof xdns_name); xdns_owner = xcur;
+        int r = dns_start(name);
+        if (r == 2) { *ip = dns_ip; xdns_owner = -1; return 1; }
+        if (r == 3) { xdns_owner = -1; return -1; }
+        return 0;
+    }
+    if (dns_state == 1) return 0;
+    xdns_owner = -1;
+    if (dns_state == 2) { *ip = dns_ip; return 1; }
+    return -1;
+}
+static int x_tcp_connect(u32 ip, u16 port) {
+    if (xcur < 0 || !net_ip) return -1;
+    int h = tcp_open(ip, port);
+    if (h >= 0) { xtcp_owner[h] = xcur; xtcp_closing[h] = 0; }
+    return h;
+}
+static int x_tcp_state(int h) {
+    if (!x_tcp_ok(h)) return 2;
+    if (tcps[h].st == T_SYN_SENT) return 0;
+    return tcp_connected(h) ? 1 : 2;
+}
+static int x_tcp_send(int h, const void *buf, int n) {
+    if (!x_tcp_ok(h) || n < 0 || (n && !buf)) return -1;
+    if (tcps[h].st == T_SYN_SENT) return 0;
+    return tcp_write(h, (const u8 *)buf, n);
+}
+static int x_tcp_recv(int h, void *buf, int max) { return x_tcp_ok(h) && buf && max > 0 ? tcp_read(h, (u8 *)buf, max) : 0; }
+static int x_tcp_eof(int h) { return !x_tcp_ok(h) || tcp_eof(h); }
+static void x_tcp_close(int h) { if (x_tcp_ok(h)) { if (tcps[h].st == T_SYN_SENT) { tcp_free(h); xtcp_owner[h] = -1; } else { tcp_close(h); xtcp_closing[h] = 1; } } }
+static void xtcp_sweep(void) {                 /* once per frame: free handles that finished closing, and handles of apps that are gone */
+    for (int h = 0; h < NT; h++) {
+        if (xtcp_owner[h] < 0) continue;
+        int gone = !xapp[xtcp_owner[h]].used;
+        if (!tcps[h].used) { xtcp_owner[h] = -1; continue; }
+        if (gone) { tcp_free(h); xtcp_owner[h] = -1; continue; }
+        if (xtcp_closing[h] && (tcps[h].st == T_CLOSED || (tcps[h].fin_sent && tcps[h].fin_rcvd))) { tcp_free(h); xtcp_owner[h] = -1; }
+    }
+}
 static void *x_huge_mem(u32 *size) {
 #ifdef HOST
     static u8 *host_huge;
@@ -2262,6 +2310,8 @@ static struct leact_api xapi = {
     .storage_info = x_storage_info, .storage_read = x_storage_read, .storage_write = x_storage_write,
     .storage_delete = x_storage_delete, .storage_mkdir = x_storage_mkdir, .storage_list = x_storage_list,
     .huge_mem = x_huge_mem,
+    .net_up = x_net_up, .dns_lookup = x_dns_lookup, .tcp_connect = x_tcp_connect, .tcp_state = x_tcp_state,
+    .tcp_send = x_tcp_send, .tcp_recv = x_tcp_recv, .tcp_eof = x_tcp_eof, .tcp_close = x_tcp_close,
 };
 
 /* deliver one event to the app living in window slot a */
@@ -2291,6 +2341,7 @@ static void xapp_reap(void) {
     for (int s = 0; s < N_EXT; s++) if (xapp[s].used && xapp[s].want_close) close_app(A_EXT0 + s);
 }
 static void xapp_tick(void) {
+    xtcp_sweep();
     for (int s = 0; s < N_EXT; s++) if (xapp[s].used && wins[A_EXT0 + s].open) xcall(A_EXT0 + s, EV_TICK, 0, 0, 0, 0);
 }
 

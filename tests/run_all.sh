@@ -24,7 +24,7 @@ for d in TETRIS 2048; do
 done
 # 1a2. DOOM: build the port; with game data (DOOM_WAD=/path/to/any.wad) also run it for real as 32-bit code
 make -C sdk/doom >/dev/null
-if [ -n "$ALPINE_DIR" ]; then ./tests/run32 sdk/out/alpinevm.lapp tests/out/alpine "$ALPINE_DIR" | tail -3; fi   # dir holding ALPINE/KERNEL.IMG and ALPINE/INITRD.GZ
+if [ -n "$ALPINE_DIR" ]; then ./tests/run32 sdk/out/alpinevm.lapp tests/out/alpine "$ALPINE_DIR" | tail -5; fi   # dir holding ALPINE/KERNEL.IMG and ALPINE/INITRD.CPI (with the net modules the web fetch is tested too)
 if [ -n "$DOOM_WAD" ]; then ./tests/run32 sdk/out/doom.lapp tests/out/doom "$DOOM_WAD" | tail -1; fi
 # 1b. the TCP/IP stack and HTTP client against a fake network (DHCP, DNS, TCP, loss, redirects...)
 gcc -m64 -O1 -g -fsanitize=address,undefined -Wall -Wextra -I. -o tests/net_test tests/net_test.c
