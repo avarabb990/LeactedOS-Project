@@ -1473,8 +1473,22 @@ static int fat_storage_volume(struct fatvol *v) {
         if (drv[d].present && drv[d].type == DT_FAT && fat_mount(d, v)) return 1;
     return 0;
 }
+/* The Alpine VM files may live on another (bigger) FAT drive than the rest of the app storage: paths under ALPINE/ go to the first FAT drive that holds ALPINE/KERNEL.IMG */
+static int fat_alpine_volume(struct fatvol *v) {
+    for (int d = 0; d < N_DRIVES; d++) {
+        struct dent e; u32 p; char n[44];
+        if (drv[d].present && drv[d].type == DT_FAT && fat_mount(d, v) && fat_path_parent(v, "ALPINE/KERNEL.IMG", &p, n, &e) && !e.isdir) return 1;
+    }
+    return 0;
+}
+static int fat_storage_vol_for(const char *path, struct fatvol *v) {
+    const char *a = "ALPINE"; int i = 0;
+    while (a[i] && path && klower(path[i]) == klower(a[i])) i++;
+    if (!a[i] && path && (path[i] == 0 || path[i] == '/' || path[i] == '\\') && fat_alpine_volume(v)) return 1;
+    return fat_storage_volume(v);
+}
 static int fat_storage_find(const char *path, struct fatvol *v, u32 *parent, char name[44], struct dent *found) {
-    if (!fat_storage_volume(v)) return 0;
+    if (!fat_storage_vol_for(path, v)) return 0;
     return fat_path_parent(v, path, parent, name, found);
 }
 static int fat_storage_info(const char *path, u32 *size, int *isdir) {
@@ -1507,7 +1521,7 @@ static int fat_storage_read(const char *path, u32 off, void *buf, u32 len) {
 }
 static int fat_storage_write(const char *path, const void *buf, u32 len) {
     struct fatvol v; struct dent d; u32 p; char n[44] = {0};
-    if ((!buf && len) || !fat_storage_volume(&v)) return -1;
+    if ((!buf && len) || !fat_storage_vol_for(path, &v)) return -1;
     memset(&d, 0, sizeof d);
     int exists = fat_path_parent(&v, path, &p, n, &d);
     if (!n[0] || (exists && d.isdir)) return -1;
@@ -1516,7 +1530,7 @@ static int fat_storage_write(const char *path, const void *buf, u32 len) {
 }
 static int fat_storage_mkdir(const char *path) {
     struct fatvol v; struct dent d; u32 p; char n[44] = {0};
-    if (!fat_storage_volume(&v) || !path || !*path) return -1;
+    if (!path || !*path || !fat_storage_vol_for(path, &v)) return -1;
     memset(&d, 0, sizeof d);
     if (fat_path_parent(&v, path, &p, n, &d)) return d.isdir ? 0 : -1;
     if (!n[0]) return -1;
@@ -1529,7 +1543,7 @@ static int fat_storage_delete(const char *path) {
 }
 static int fat_storage_list(const char *path, u32 index, char *out, u32 max, int *isdir) {
     struct fatvol v; u32 dir = 0;
-    if (!fat_storage_volume(&v)) return -1;
+    if (!((path && *path) ? fat_storage_vol_for(path, &v) : fat_storage_volume(&v))) return -1;
     if (path && *path) {
         const char *p = path;
         while (*p) {
@@ -1946,7 +1960,7 @@ static void power_off(void) {
 /* ------------------------------------------------------------------ */
 /* Window manager                                                      */
 /* ------------------------------------------------------------------ */
-enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_SOUND, A_STORE, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
+enum { A_TERM, A_NOTE, A_PAINT, A_FILES, A_CLOCK, A_ABOUT, A_INSTALL, A_SETTINGS, A_TASK, A_CALC, A_BROWSER, A_OPENWITH, A_HEX, A_IMG, A_SOUND, A_STORE, A_ALPINST, A_EXT0, A_EXT1, A_EXT2, A_EXT3, N_APPS };
 #define N_EXT 4                  /* loaded apps (.lapp) that can run at once */
 #define N_PIN A_OPENWITH         /* apps shown in menus, launcher and on the desktop */
 static void theme_apply(int id);
@@ -1972,7 +1986,7 @@ static struct win wins[N_APPS] = {
     [A_CLOCK]   = { 0, 0, 330, 40, 260, 310, "Clock" },
     [A_ABOUT]   = { 0, 0, 200, 60, 340, 288, "About LeactedOS" },
     [A_INSTALL] = { 0, 0, 140, 70, 380, 250, "LeactedOS Installer" },
-    [A_SETTINGS] = { 0, 0, 120, 50, 380, 342, "Settings" },
+    [A_SETTINGS] = { 0, 0, 120, 40, 380, 372, "Settings" },
     [A_TASK]    = { 0, 0, 100, 30, 380, 336, "Task Manager" },
     [A_CALC]    = { 0, 0, 260, 40, 232, 300, "Calculator" },
     [A_BROWSER] = { 0, 0, 20, 8, 600, 412, "Browser" },
@@ -1981,8 +1995,9 @@ static struct win wins[N_APPS] = {
     [A_IMG]     = { 0, 0, 90, 40, 440, 360, "Image Viewer" },
     [A_SOUND]   = { 0, 0, 130, 60, 360, 258, "Sound" },
     [A_STORE]   = { 0, 0, 60, 30, 520, 392, "App Store" },
+    [A_ALPINST] = { 0, 0, 130, 50, 420, 330, "Install LeactedOS Alpine" },
 };
-static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer", "Sound", "App Store" };
+static const char *app_names[N_APPS] = { "Terminal", "Notepad", "Paint", "File Manager", "Clock", "About", "Installer", "Settings", "Task Manager", "Calculator", "Browser", "Open With", "Hex Viewer", "Image Viewer", "Sound", "App Store", "Alpine Installer" };
 static int zo[N_APPS], nz;
 
 #define TITLE_H 22
@@ -2010,6 +2025,7 @@ static void z_remove(int a) {
 static void raise_app(int a) { z_remove(a); zo[nz++] = a; wins[a].min = 0; }
 
 static void app_init(int a);
+static void alpinst_closed(void);
 static int cmd_mode;                    /* LeactedCmd: full-screen command line, no desktop */
 static void tputs(const char *s);
 static void open_app(int a) {
@@ -2022,6 +2038,7 @@ static int br_wait;
 static void http_cancel(void);
 static void close_app(int a) {
     if (a == A_STORE && wins[a].open) store_close();
+    if (a == A_ALPINST && wins[a].open) alpinst_closed();
     if (a == A_BROWSER && br_wait) { http_cancel(); br_wait = 0; }
     if (a >= A_EXT0 && wins[a].open) xapp_on_close(a);
     if (a == mcap_want) { mcap_want = -1; mcap_off = 0; mrel_x = mrel_y = mrel_w = 0; }   /* the mouse goes back to the desktop */
@@ -5079,6 +5096,8 @@ static void settings_draw(int x, int y, int w, int h) {
         rect(bx, y + 250, 82, 20, sel ? RGB(255, 255, 255) : C_FACE); frame(bx, y + 250, 82, 20, sel ? RGB(49, 106, 197) : C_DARK);
         draw_str(bx + 41 - slen(t) * 4, y + 256, t, C_TEXT);
     }
+    draw_str(x + 8, y + 276, "Linux (experimental)", C_TEXT);
+    button(x + 12, y + 288, 220, 22, "Install LeactedOS Alpine...", 0);
     drawf(x + 8, y + h - 20, C_DARK, "%s", set_msg[0] ? set_msg : "Settings are kept in SETTINGS.CFG");
     button(x + w - 74, y + h - 30, 62, 22, "Close", 0);
 }
@@ -5091,7 +5110,202 @@ static void settings_click(int rx, int ry) {
         if (inrect(rx, ry, 12 + i * 40, 208, 32, 18)) { term_color_idx = i; settings_save(); return; }
     for (int i = 0; i < N_MODES; i++)
         if (inrect(rx, ry, 12 + i * 88, 250, 82, 20)) { if (i != scr_mode) { set_mode(i); settings_save(); } return; }
+    if (inrect(rx, ry, 12, 288, 220, 22)) { open_app(A_ALPINST); return; }
     if (inrect(rx, ry, w - 74, h - 30, 62, 22)) close_app(A_SETTINGS);
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Install LeactedOS Alpine: copies ALPINE/KERNEL.IMG + INITRD.CPI|GZ   */
+/* from an attached FAT drive onto a FAT drive that has room for them.   */
+/* It only ever ADDS a folder named ALPINE (and the two files in it):    */
+/* nothing is formatted, overwritten or deleted on the target drive.     */
+/* ------------------------------------------------------------------ */
+enum { AI_PICK, AI_CONFIRM, AI_RUN, AI_DONE, AI_FAIL };
+static int ai_state, ai_sel = -1, ai_src = -1;
+static struct fatvol ai_srcv, ai_dv;
+static struct dent ai_sf[2];
+static char ai_nm[2][12];
+static const char *ai_err = "";
+static u32 ai_free[N_DRIVES];                    /* free bytes (clusters x size), per FAT drive */
+static int ai_has[N_DRIVES];                     /* the drive already has ALPINE/KERNEL.IMG */
+static int ai_f, ai_started, ai_made_dir, ai_done_files;
+static u32 ai_dir, ai_first, ai_dc, ai_sc, ai_at, ai_dsec, ai_ssec, ai_total, ai_copied;
+
+static u32 fat_free_bytes(const struct fatvol *v) {            /* free space, counted a FAT sector at a time; stops counting at 1 GB */
+    u64 n = 0, x; u32 cap = (1u << 30) / (v->spc * 512); u32 c = 2;
+    if (v->type == 12) { u32 t; for (; c < v->clusters + 2; c++) if (fat_get_entry(v, c, &t) && !t) n++; return (u32)(n * v->spc * 512); }
+    u32 per = v->type == 16 ? 256 : 128, last = v->clusters + 2; u8 s[512];
+    for (u32 sec = 0; sec * per < last && n < cap; sec++) {
+        if (!ata_read(v->drive, v->fat_lba + sec, 1, s)) break;
+        for (u32 i = 0; i < per && sec * per + i < last; i++) {
+            if (sec * per + i < 2) continue;
+            x = v->type == 16 ? rd16(s + i * 2) : (rd32(s + i * 4) & 0x0FFFFFFF);
+            if (!x) n++;
+        }
+    }
+    return (u32)(n * v->spc * 512 > 0xFFFFFFFFull ? 0xFFFFFFFFu : n * v->spc * 512);
+}
+static u32 ai_need_for(const struct fatvol *v) {            /* bytes of whole clusters the install needs on drive v (files + the folder) */
+    u32 csz = v->spc * 512, n = csz;
+    for (int i = 0; i < 2; i++) n += (ai_sf[i].size + csz - 1) / csz * csz;
+    return n;
+}
+static void ai_scan(void) {
+    ai_src = -1; ai_sel = -1; ai_total = 0;
+    for (int d = 0; d < N_DRIVES; d++) { ai_free[d] = 0; ai_has[d] = 0; }
+    for (int d = 0; d < N_DRIVES; d++) {
+        struct fatvol v; struct dent e; u32 p; char n[44];
+        if (!drv[d].present || drv[d].type != DT_FAT || !fat_mount(d, &v)) continue;
+        ai_free[d] = fat_free_bytes(&v);
+        if (!fat_path_parent(&v, "ALPINE/KERNEL.IMG", &p, n, &e) || e.isdir) continue;
+        ai_has[d] = 1;
+        if (ai_src >= 0) continue;
+        struct dent k = e, r; const char *rn = "ALPINE/INITRD.CPI"; const char *nm = "INITRD.CPI";
+        if (!fat_path_parent(&v, rn, &p, n, &r) || r.isdir) { rn = "ALPINE/INITRD.GZ"; nm = "INITRD.GZ"; if (!fat_path_parent(&v, rn, &p, n, &r) || r.isdir) continue; }
+        ai_src = d; ai_srcv = v; ai_sf[0] = k; ai_sf[1] = r;
+        kstrcpy(ai_nm[0], "KERNEL.IMG", 12); kstrcpy(ai_nm[1], nm, 12);
+        ai_total = k.size + r.size;
+    }
+    ai_state = AI_PICK; ai_err = "";
+}
+static int ai_can(int d) {            /* may the pack be installed on drive d? (the message says why not) */
+    if (!drv[d].present || drv[d].type != DT_FAT) return 0;
+    if (ai_src < 0 || ai_has[d]) return 0;
+    struct fatvol v; if (!fat_mount(d, &v)) return 0;
+    return ai_free[d] >= ai_need_for(&v);
+}
+static void ai_cleanup(void) {         /* undo what this run added: only objects it created itself */
+    struct dent e;
+    if (ai_started && ai_first) fat_free_chain(&ai_dv, ai_first);
+    ai_started = 0;
+    for (int i = 0; i < ai_done_files; i++)
+        if (fat_find_entry(&ai_dv, ai_dir, ai_nm[i], &e) && !e.isdir) fat_remove_entry(&ai_dv, ai_dir, &e);
+    ai_done_files = 0;
+    if (ai_made_dir && fat_find_entry(&ai_dv, 0, "ALPINE", &e) && e.isdir && e.cluster == ai_dir) { fat_remove_entry(&ai_dv, 0, &e); ai_made_dir = 0; }   /* the folder this run created */
+}
+static void ai_fail(const char *why) { ai_cleanup(); ai_err = why; ai_state = AI_FAIL; }
+static void ai_begin(void) {
+    if (ai_sel < 0 || !ai_can(ai_sel) || !fat_mount(ai_sel, &ai_dv)) { ai_err = "That drive can not take the files."; ai_state = AI_FAIL; return; }
+    struct dent e;
+    ai_made_dir = !fat_find_entry(&ai_dv, 0, "ALPINE", &e);
+    if (ai_made_dir) { if (!fat_make_dir(&ai_dv, 0, "ALPINE", &e)) { ai_err = "Could not create the ALPINE folder."; ai_state = AI_FAIL; return; } }
+    else if (!e.isdir) { ai_err = "A file named ALPINE is in the way."; ai_state = AI_FAIL; return; }
+    ai_dir = e.cluster; ai_f = 0; ai_started = 0; ai_done_files = 0; ai_copied = 0; ai_first = 0;
+    ai_state = AI_RUN;
+}
+static void ai_tick(void) {            /* one slice of the copy per frame, so the desktop stays alive */
+    if (ai_state != AI_RUN) return;
+    if (ai_f >= 2) { ai_state = AI_DONE; return; }
+    const struct dent *s = &ai_sf[ai_f];
+    u32 dcsz = ai_dv.spc * 512;
+    if (!ai_started) {
+        u32 count = (s->size + dcsz - 1) / dcsz;
+        struct dent ex;
+        if (fat_find_entry(&ai_dv, ai_dir, ai_nm[ai_f], &ex)) { ai_fail("A file with that name appeared. Nothing was overwritten."); return; }
+        ai_first = count ? fat_alloc_chain(&ai_dv, count) : 0;
+        if (count && !ai_first) { ai_fail("The drive ran out of space."); return; }
+        ai_dc = ai_first; ai_sc = s->cluster; ai_at = 0; ai_dsec = 0; ai_ssec = 0; ai_started = 1;
+        return;
+    }
+    u8 buf[512];
+    for (int k = 0; k < 200 && ai_at < s->size; k++) {
+        if (ai_sc < 2 || ai_dc < 2) { ai_fail("The files could not be read."); return; }
+        u32 n = s->size - ai_at < 512 ? s->size - ai_at : 512;
+        if (!ata_read(ai_srcv.drive, ai_srcv.data_lba + (ai_sc - 2) * ai_srcv.spc + ai_ssec, 1, buf)) { ai_fail("Read error on the source drive."); return; }
+        if (n < 512) memset(buf + n, 0, 512 - n);
+        if (!ata_write(ai_dv.drive, ai_dv.data_lba + (ai_dc - 2) * ai_dv.spc + ai_dsec, 1, buf)) { ai_fail("Write error on the target drive."); return; }
+        ai_at += n; ai_copied += n;
+        if (++ai_ssec == ai_srcv.spc) { ai_ssec = 0; ai_sc = fat_next(&ai_srcv, ai_sc); }
+        if (++ai_dsec == ai_dv.spc) { ai_dsec = 0; ai_dc = fat_next(&ai_dv, ai_dc); }
+    }
+    if (ai_at >= s->size) {
+        if (!fat_add_entry(&ai_dv, ai_dir, ai_nm[ai_f], ai_first, s->size, 0, NULL)) { ai_fail("Could not add the file to the folder."); return; }
+        ai_started = 0; ai_first = 0; ai_done_files++; ai_f++;
+    }
+}
+static void ai_mb(char *o, int n, u32 bytes) { if (bytes < (1u << 20)) ksnprintf(o, n, "%u KB", bytes >> 10); else ksnprintf(o, n, "%u MB", (bytes + 524288) >> 20); }
+static void alpinst_closed(void) { if (ai_state == AI_RUN) ai_fail("Closed. The copied files were removed."); }
+static void alpinst_draw(int x, int y, int w, int h) {
+    char b[96], m[16], m2[16];
+    draw_str(x + 8, y + 8, "Runs real Alpine Linux (with apk) in LeactedOS.", C_TEXT);
+    draw_str(x + 8, y + 20, "Experimental and slow: it is emulated.", C_DARK);
+    if (ai_src < 0) {
+        draw_str(x + 8, y + 42, "No Alpine files found.", RGB(170, 0, 0));
+        draw_str(x + 8, y + 56, "Attach a FAT drive that holds the folder", C_TEXT);
+        draw_str(x + 8, y + 68, "ALPINE with KERNEL.IMG and INITRD.CPI,", C_TEXT);
+        draw_str(x + 8, y + 80, "then press Rescan.", C_TEXT);
+    } else {
+        ai_mb(m, sizeof m, ai_total);
+        ksnprintf(b, sizeof b, "Files: %s on drive %c (%s)", "ALPINE", tp_letter(ai_src), m);
+        draw_str(x + 8, y + 42, b, C_TEXT);
+    }
+    draw_str(x + 8, y + 94, "Install to:", C_TEXT);
+    int row = 0;
+    for (int d = 0; d < N_DRIVES; d++) {
+        if (!drv[d].present) continue;
+        int ry = y + 108 + row * 18, ok = ai_state == AI_PICK && ai_can(d), sel = ai_sel == d;
+        char t[12]; dtype_str(d, t, sizeof t);
+        ai_mb(m, sizeof m, drv[d].sectors * 512);
+        const char *why = "";
+        if (drv[d].type != DT_FAT) why = "not FAT";
+        else if (ai_has[d]) why = "has Alpine";
+        else if (ai_src < 0) why = "";
+        else if (!ok) { struct fatvol v; if (fat_mount(d, &v)) { ai_mb(m2, sizeof m2, ai_need_for(&v)); } why = "too small"; }
+        rect(x + 8, ry, w - 16, 16, sel ? RGB(255, 255, 255) : C_FACE);
+        frame(x + 8, ry, w - 16, 16, sel ? RGB(49, 106, 197) : C_DARK);
+        if (drv[d].type == DT_FAT) { char f[16]; ai_mb(f, sizeof f, ai_free[d]); ksnprintf(b, sizeof b, "%c: %s %s, %s free  %s", tp_letter(d), t, m, f, why); }
+        else ksnprintf(b, sizeof b, "%c: %s %s  %s", tp_letter(d), t, m, why);
+        draw_str(x + 12, ry + 4, b, (ok || ai_src < 0) ? C_TEXT : C_DARK);
+        row++;
+    }
+    int by = y + h - 70;
+    if (ai_state == AI_PICK || ai_state == AI_FAIL) {
+        if (ai_src >= 0) { ai_mb(m, sizeof m, ai_total); ksnprintf(b, sizeof b, "Needs about %s on the target.", m); draw_str(x + 8, by - 14, b, C_DARK); }
+        button(x + 8, by, 130, 24, "Install", 0);
+        button(x + 146, by, 90, 24, "Rescan", 0);
+        if (ai_state == AI_FAIL) draw_str(x + 8, by + 30, ai_err, RGB(170, 0, 0));
+        else if (ai_sel < 0) draw_str(x + 8, by + 30, ai_src < 0 ? "" : "Pick a drive from the list.", C_DARK);
+    } else if (ai_state == AI_CONFIRM) {
+        ai_mb(m, sizeof m, ai_total);
+        ksnprintf(b, sizeof b, "Create folder ALPINE on drive %c and copy %s?", tp_letter(ai_sel), m);
+        draw_str(x + 8, by - 14, b, C_TEXT);
+        draw_str(x + 8, by + 30, "Nothing is formatted, replaced or deleted.", C_DARK);
+        button(x + 8, by, 130, 24, "Yes, install", 0);
+        button(x + 146, by, 90, 24, "Cancel", 0);
+    } else if (ai_state == AI_RUN) {
+        u32 pct = ai_total ? ai_copied / ((ai_total + 99) / 100) : 0; if (pct > 100) pct = 100;
+        draw_str(x + 8, by - 14, "Copying... please wait", C_TEXT);
+        rect(x + 8, by, w - 16, 16, C_LIGHT); frame(x + 8, by, w - 16, 16, C_DARK);
+        rect(x + 9, by + 1, (int)((u32)(w - 18) * pct / 100), 14, RGB(49, 106, 197));
+        ksnprintf(b, sizeof b, "%u%%", pct); draw_str_c(x + w / 2, by + 4, b, pct > 50 ? C_LIGHT : C_TEXT);
+        button(x + 8, by + 24, 90, 22, "Cancel", 0);
+    } else {
+        draw_str(x + 8, by - 14, "Done! Start LeactedOS Alpine from the menu.", RGB(0, 120, 0));
+        draw_str(x + 8, by + 4, "(Needs 256 MB of RAM: QEMU -m 256.)", C_DARK);
+        button(x + 8, by + 24, 90, 22, "Close", 0);
+    }
+}
+static void alpinst_click(int rx, int ry) {
+    int h = CH(A_ALPINST), by = h - 70;
+    if (ai_state == AI_RUN) { if (inrect(rx, ry, 8, by + 24, 90, 22)) ai_fail("Cancelled. The copied files were removed."); return; }
+    if (ai_state == AI_DONE) { if (inrect(rx, ry, 8, by + 24, 90, 22)) close_app(A_ALPINST); return; }
+    if (ai_state == AI_CONFIRM) {
+        if (inrect(rx, ry, 8, by, 130, 24)) ai_begin();
+        else if (inrect(rx, ry, 146, by, 90, 24)) ai_state = AI_PICK;
+        return;
+    }
+    int row = 0;
+    for (int d = 0; d < N_DRIVES; d++) {
+        if (!drv[d].present) continue;
+        if (inrect(rx, ry, 8, 108 + row * 18, CW(A_ALPINST) - 16, 16)) { ai_sel = ai_can(d) ? d : -1; ai_state = AI_PICK; ai_err = ""; return; }
+        row++;
+    }
+    if (inrect(rx, ry, 146, by, 90, 24)) { ai_scan(); return; }
+    if (inrect(rx, ry, 8, by, 130, 24)) {
+        if (ai_sel >= 0 && ai_can(ai_sel)) ai_state = AI_CONFIRM;
+        else { ai_err = ai_src < 0 ? "There are no Alpine files to install." : "Pick a drive with enough free space."; ai_state = AI_FAIL; }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -5482,6 +5696,7 @@ static void app_init(int a) {
     }
     else if (a == A_SETTINGS) set_msg[0] = 0;
     else if (a == A_STORE) store_open();
+    else if (a == A_ALPINST) ai_scan();
     else if (a == A_TASK) tsel = -1;
     else if (a == A_CALC) calc_reset();
     else if (a == A_BROWSER) br_open();
@@ -5509,6 +5724,7 @@ static void app_draw(int a, int x, int y, int w, int h) {
     case A_IMG: img_draw(x, y, w, h); break;
     case A_SOUND: sound_draw(x, y, w, h); break;
     case A_STORE: store_draw(x, y, w, h); break;
+    case A_ALPINST: alpinst_draw(x, y, w, h); break;
     default:
         if (a >= A_EXT0) { xdraw = 1; xox = x; xoy = y; xcall(a, EV_DRAW, 0, 0, 0, 0); xdraw = 0; }
     }
@@ -5529,6 +5745,7 @@ static void app_click(int a, int rx, int ry) {
     case A_HEX: hex_click(rx, ry); break;
     case A_SOUND: sound_click(rx, ry); break;
     case A_STORE: store_click(rx, ry); break;
+    case A_ALPINST: alpinst_click(rx, ry); break;
     default: if (a >= A_EXT0) xcall(a, EV_CLICK, rx, ry, 0, 1);
     }
 }
@@ -6515,6 +6732,7 @@ static void os_draw(void) {
     if (setup_active) { setup_draw(); draw_cursor(); return; }
     if (lg_active) { login_draw(); draw_cursor(); return; }
     xapp_tick();
+    ai_tick();
     draw_desktop();
     for (int i = 0; i < nz; i++) if (!wins[zo[i]].min) draw_window(zo[i]);
     draw_bar();

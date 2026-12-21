@@ -92,3 +92,10 @@ game = prng(6000000, 11); wad = prng(3500000, 12)
 open(os.path.join(out, "exp_game.wad"), "wb").write(game)
 open(os.path.join(out, "exp_doom1.wad"), "wb").write(wad)
 open(os.path.join(out, "bigfat.img"), "wb").write(mkfat.build(16, {"GAME.WAD": game, "README.TXT": b"x\n", "Games": {"doom1.wad": wad}}, size_mb=40, mbr=True))
+
+# Alpine installer test: a source drive with the pack, an empty big drive, a nearly full small drive
+apk = prng(300000, 21); ard = prng(70001, 22)
+open(os.path.join(out, "alp_kernel.bin"), "wb").write(apk); open(os.path.join(out, "alp_initrd.bin"), "wb").write(ard)
+open(os.path.join(out, "alpsrc.img"), "wb").write(mkfat.build(16, {"ALPINE": {"KERNEL.IMG": apk, "INITRD.CPI": ard}, "KEEP.TXT": b"mine\n"}))
+open(os.path.join(out, "alpdst.img"), "wb").write(mkfat.build(32, {"KEEP.TXT": b"user data\n"}))
+open(os.path.join(out, "alptiny.img"), "wb").write(mkfat.build(12, {"FILL.BIN": prng(1800000, 23)}))

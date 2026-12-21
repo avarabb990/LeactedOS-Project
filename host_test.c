@@ -1496,6 +1496,46 @@ int main(void) {
     memcpy(sys_user, old_user, sizeof sys_user); clip.kind = 0; ctx_on = 0; desk_focus = 0; icon_sel = -1; start_open = 0; desk_scan();
     for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
     }
+
+    /* Install LeactedOS Alpine: copies the pack from one FAT drive onto another with room, never touching other files */
+    {
+    free(fakedisk[1]); fakedisk[1] = loadimg("tests/out/alpsrc.img", &fakesect[1]); drv[1].sectors = fakesect[1]; drive_probe(1);
+    free(fakedisk[2]); fakedisk[2] = loadimg("tests/out/alpdst.img", &fakesect[2]); drv[2].sectors = fakesect[2]; drive_probe(2);
+    free(fakedisk[3]); fakedisk[3] = loadimg("tests/out/alptiny.img", &fakesect[3]); drv[3].sectors = fakesect[3]; drive_probe(3);
+    assert(drv[1].type == DT_FAT && drv[2].type == DT_FAT && drv[3].type == DT_FAT);
+    open_app(A_ALPINST);
+    assert(ai_src == 1 && ai_total == 370001 && ai_has[1] && !ai_has[2]);
+    assert(!ai_can(0) && !ai_can(1) && ai_can(2) && !ai_can(3));            /* blank non-FAT, already has it, big enough, nearly full */
+    int rx = 20, rows[4] = { 108 + 4, 108 + 18 + 4, 108 + 36 + 4, 108 + 54 + 4 };
+    alpinst_click(rx, rows[3]); assert(ai_sel < 0);                          /* the tiny drive can not be picked */
+    alpinst_click(rx, rows[2]); assert(ai_sel == 2);
+    os_draw(); frame_out("t41_alpine_installer.ppm");
+    int by = CH(A_ALPINST) - 70;
+    alpinst_click(20, by + 4); assert(ai_state == AI_CONFIRM);               /* first press only asks */
+    alpinst_click(160, by + 4); assert(ai_state == AI_PICK);                 /* Cancel */
+    alpinst_click(20, by + 4); alpinst_click(20, by + 4); assert(ai_state == AI_RUN);
+    for (int g = 0; g < 4000 && ai_state == AI_RUN; g++) ai_tick();
+    assert(ai_state == AI_DONE);
+    { struct fatvol v; struct dent e; u32 p; char n[44]; u8 *buf = malloc(370001);
+      assert(fat_mount(2, &v));
+      assert(fat_path_parent(&v, "ALPINE/KERNEL.IMG", &p, n, &e) && e.size == 300000);
+      assert(fat_read_file(&v, e.cluster, e.size, buf, 300000) == 300000);
+      FILE *f = fopen("tests/out/alp_kernel.bin", "rb"); u8 *ref = malloc(300000); assert(fread(ref, 1, 300000, f) == 300000); fclose(f);
+      assert(!memcmp(buf, ref, 300000)); free(ref);
+      assert(fat_path_parent(&v, "ALPINE/INITRD.CPI", &p, n, &e) && e.size == 70001);
+      assert(fat_read_file(&v, e.cluster, e.size, buf, 70001) == 70001);
+      f = fopen("tests/out/alp_initrd.bin", "rb"); ref = malloc(70001); assert(fread(ref, 1, 70001, f) == 70001); fclose(f);
+      assert(!memcmp(buf, ref, 70001)); free(ref); free(buf);
+      assert(fat_path_parent(&v, "KEEP.TXT", &p, n, &e) && e.size == 10); }   /* user data untouched */
+    /* the app storage API follows ALPINE/ to the first drive holding it (drive 1 here), other paths to the first FAT drive */
+    { u32 sz; int dir; assert(x_storage_info("ALPINE/KERNEL.IMG", &sz, &dir) == 0 && sz == 300000); }
+    /* a second install onto the same drive is refused (it would be an overwrite), and a failed one removes what it added */
+    ai_scan(); assert(ai_has[2] && !ai_can(2));
+    /* full target drive: the copy fails cleanly and leaves no half files */
+    ai_scan(); ai_sel = 3; ai_free[3] = 1u << 30; ai_begin(); assert(ai_state == AI_RUN); for (int g = 0; g < 4000 && ai_state == AI_RUN; g++) ai_tick(); assert(ai_state == AI_FAIL);
+    { struct fatvol v; struct dent e; u32 p; char n[44]; assert(fat_mount(3, &v) && !fat_path_parent(&v, "ALPINE/KERNEL.IMG", &p, n, &e) && !fat_path_parent(&v, "ALPINE", &p, n, &e)); u32 fr = fat_free_bytes(&v); assert(fr > 0); }
+    close_app(A_ALPINST);
+    }
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }
