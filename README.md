@@ -194,6 +194,13 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * The updated ClassiCube package requires API 4; boot the v30 kernel before installing it on an older v29 system.
 * Release files: `releases/leacteos-v30-archive.bin` and `releases/leacteos-v30-archive.iso`.
 
+## v31 "Pinecone": LeactedOS Alpine (real Linux in a window)
+* **LeactedOS Alpine** runs real Alpine Linux (RISC-V, with its own `apk` package manager) inside LeactedOS: a software RISC-V emulator (TinyEMU, MIT) built into a big app. It is emulated, so it is slow: the prompt appears in under a minute.
+* **Install:** Settings > "Install LeactedOS Alpine...". Attach a FAT drive that holds `ALPINE/KERNEL.IMG` and `ALPINE/INITRD.CPI`; the installer lists the FAT drives with enough free space (a bigger external drive works) and copies the files into a new `ALPINE` folder. It never formats, overwrites or deletes anything. Needs QEMU `-m 256`.
+* **Network:** app API 6 adds DNS and TCP calls. Add `-nic user,model=rtl8139` to QEMU, start Alpine, type `net-up`, then `apk update` / `apk add ...` work (http only; `ping` only answers from the gateway).
+* Faster desktop: the memory copy/fill routines use `rep movs/stos`.
+* Release files: `releases/leacteos-v31-pinecone.bin` and `releases/leacteos-v31-pinecone.iso`. Build details: `sdk/alpinevm/build.sh`, `vm/alpine-riscv/README.md`.
+
 
 ## New website Windows XP themed
 * the website is powered By Github Pages

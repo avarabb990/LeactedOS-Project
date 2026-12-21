@@ -2,7 +2,11 @@
 
 You are continuing work on **LeactedOS XP**, a hobby operating system (freestanding 32-bit x86, one big `kernel.c`, apps in the `.lapp` format). The owner (avarabb990) tests on real QEMU. Read `README.md` and `BUILDING.md` first. Be careful, test everything, and do not break what already works.
 
-## Current state (v30 "Archive")
+## Current state (v31 "Pinecone")
+* v31 adds LeactedOS Alpine: a real Alpine Linux guest (RISC-V, TinyEMU) as a big app (`sdk/alpinevm/`), app API 6 (network: `dns_lookup`, `tcp_*`), a user-mode NAT gateway in the app (`alpinenet.c`), and Settings > "Install LeactedOS Alpine..." (kernel.c, `alpinst_*`). Alpine files live in `ALPINE/` on the first FAT drive that holds `ALPINE/KERNEL.IMG`.
+* Release files: `releases/leacteos-v31-pinecone.bin` and `.iso`. Tested in real QEMU by the owner: boot, `net-up`/`apk`, installer.
+
+## Previous state (v30 "Archive")
 * Every release has a codename. Keep the name "LeactedOS"; the next release needs a new codename (set `OS_VERSION` / `OS_CODENAME` in `kernel.c`, files `releases/leacteos-vNN-codename.bin/.iso`).
 * **Leacted3D** (`sdk/leacted3d.h`): our own integer software 3D renderer. Demo: `sdk/apps/l3dblocks.c` ("Leacted3D Blocks"). Tests: `tests/l3d_test.c`.
 * **ClassiCube port** (`sdk/classicube/`): runs offline singleplayer, fixed-point software renderer (ClassiCube's own SoftFP backend, not Leacted3D), 256x160 scaled to a 640x400 window; one game frame per `EV_TICK`. Build: `sh sdk/classicube/build.sh` (clones the pinned ClassiCube commit, applies `classicube.patch`, copies our platform files in). Output `sdk/out/classicube.lapp`; the App Store copy is `repo/pkg/classicube.lapp`.

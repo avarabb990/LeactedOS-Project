@@ -5,7 +5,7 @@ Read this first, then `COPILOT_HANDOFF.md` (current state and next steps), then 
 ## 1. What LeactedOS is
 A hobby operating system by the owner (GitHub `avarabb990`, repo `LeactedOS-Project`, branch `main`). It is **freestanding 32-bit x86** (no Linux, no libc in the kernel), written in C plus a little assembly, with a graphical desktop, a window manager, two file systems, a TCP/IP stack with TLS, a web browser, sound, and a way to load and run apps (`.lapp`). It is tested by the owner on real **QEMU** (`qemu-system-i386`). QEMU is **not** available in the sandbox where the AI assistants work, so most checks use our own test harnesses (see section 8).
 
-Name rule: always "LeactedOS". Every release has a **version and a codename** ("LeactedOS Archive v30"): v26 Mousey, v27 Blocky, v28 Classic, v29 Depot, v30 Archive. Set `OS_VERSION` and `OS_CODENAME` in `kernel.c`; files are `releases/leacteos-vNN-codename.bin/.iso`.
+Name rule: always "LeactedOS". Every release has a **version and a codename** ("LeactedOS Pinecone v31"): v26 Mousey, v27 Blocky, v28 Classic, v29 Depot, v30 Archive, v31 Pinecone. Set `OS_VERSION` and `OS_CODENAME` in `kernel.c`; files are `releases/leacteos-vNN-codename.bin/.iso`.
 
 ## 2. Repository map
 | Path | What it is |
