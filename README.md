@@ -201,10 +201,11 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * Faster desktop: the memory copy/fill routines use `rep movs/stos`.
 * Release files: `releases/leacteos-v31-pinecone.bin` and `releases/leacteos-v31-pinecone.iso`. Build details: `sdk/alpinevm/build.sh`, `vm/alpine-riscv/README.md`.
 
-## Unreleased (after v31): smooth shapes
+## v31.1 "Modern": LModern theme and smooth shapes
 * App API 7 adds anti-aliased drawing: `circle_aa`, `ring_aa`, `rrect` (rounded rectangle, filled or outline) and `line_aa`. Edge pixels are blended with the background; only edge pixels are computed, the inside uses the fast fill. Kernel helpers: `fill_circle_aa`, `ring_circle_aa`, `rrect_aa`, `line_aa`, and `aa_alpha` for translucent shapes (for the planned LModern theme).
 * **LModern theme:** a light, flat, XFCE-style desktop (Settings > Appearance, or `theme lmodern`): thin top panel with an Applications menu, window buttons, network/sound dots and the clock; a floating rounded dock at the bottom with the pinned apps; rounded windows with round close/minimise buttons; a soft blue wallpaper built from smooth circles. Settings is a little more compact to fit the fourth theme.
 * The radio buttons and the Unity circles now use smooth circles. `isqrt` is now fast (it was a linear loop).
+* Release files: `releases/leacteos-v31.1-modern.bin` and `releases/leacteos-v31.1-modern.iso`.
 
 
 ## New website Windows XP themed

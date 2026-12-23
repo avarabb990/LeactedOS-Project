@@ -2,7 +2,10 @@
 
 You are continuing work on **LeactedOS XP**, a hobby operating system (freestanding 32-bit x86, one big `kernel.c`, apps in the `.lapp` format). The owner (avarabb990) tests on real QEMU. Read `README.md` and `BUILDING.md` first. Be careful, test everything, and do not break what already works.
 
-## Current state (v31 "Pinecone")
+## Current state (v31.1 "Modern")
+* v31.1 adds app API 7 (smooth shapes: `circle_aa`, `ring_aa`, `rrect`, `line_aa`; kernel `aa_*` helpers) and the LModern theme (light XFCE-style top panel, floating dock, rounded windows; `TH_LMODERN`, `bar_lmodern`, `lm_window`). Release files: `releases/leacteos-v31.1-modern.bin` and `.iso`. Tested in real QEMU by the owner.
+
+## Previous state (v31 "Pinecone")
 * v31 adds LeactedOS Alpine: a real Alpine Linux guest (RISC-V, TinyEMU) as a big app (`sdk/alpinevm/`), app API 6 (network: `dns_lookup`, `tcp_*`), a user-mode NAT gateway in the app (`alpinenet.c`), and Settings > "Install LeactedOS Alpine..." (kernel.c, `alpinst_*`). Alpine files live in `ALPINE/` on the first FAT drive that holds `ALPINE/KERNEL.IMG`.
 * Release files: `releases/leacteos-v31-pinecone.bin` and `.iso`. Tested in real QEMU by the owner: boot, `net-up`/`apk`, installer.
 

@@ -4,7 +4,7 @@ You are working in the `avarabb990/LeactedOS-Project` repository. Read `README.m
 
 ## Release and project status
 
-- The current released OS is **LeactedOS v31 "Pinecone"** (owner approved the name; v30 was "Archive").
+- The current released OS is **LeactedOS v31.1 "Modern"** (v31 "Pinecone" added the Alpine VM; v30 was "Archive").
 - The next release being planned is **v31**, an experimental release focused on running a lightweight Alpine Linux guest.
 - v31 does not have a codename yet. Do not invent one, change the OS version, or create v31 release artifacts without asking the owner.
 - The existing kernel `vmprobe` command only reports CPU virtualization-related CPUID flags. It is not a VM, does not boot a guest, and does not prove nested virtualization works.
