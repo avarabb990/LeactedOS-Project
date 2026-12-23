@@ -514,7 +514,7 @@ struct theme {
     u32 txt_a, txt_i;
     u32 menu_bg, menu_fg, menu_hl, menu_hl_fg, menu_h1, menu_h2, menu_edge;
 };
-enum { TH_XP, TH_UNITY, TH_KDE, N_THEMES };
+enum { TH_XP, TH_UNITY, TH_KDE, TH_LMODERN, N_THEMES };
 static const struct theme themes[N_THEMES] = {
     { "Windows XP", "LeactedOS XP", "Blue title bars, green Start",
       RGB(236, 233, 216),
@@ -531,6 +531,11 @@ static const struct theme themes[N_THEMES] = {
       RGB(116, 164, 224), RGB(68, 118, 198), RGB(196, 204, 216), RGB(170, 180, 196),
       RGB(60, 96, 160), RGB(150, 160, 178), RGB(255, 255, 255), RGB(90, 100, 120),
       RGB(244, 244, 246), RGB(20, 20, 30), RGB(60, 110, 190), RGB(255, 255, 255), RGB(92, 142, 210), RGB(50, 100, 180), RGB(60, 96, 160) },
+    { "LModern", "Applications", "Light, flat, XFCE style",
+      RGB(240, 240, 240),
+      RGB(238, 240, 243), RGB(222, 225, 230), RGB(247, 247, 248), RGB(239, 240, 242),
+      RGB(168, 174, 184), RGB(204, 207, 212), RGB(46, 52, 54), RGB(140, 146, 152),
+      RGB(250, 250, 250), RGB(46, 52, 54), RGB(82, 148, 226), RGB(255, 255, 255), RGB(236, 238, 241), RGB(236, 238, 241), RGB(200, 204, 210) },
 };
 /* ---- screen size (Bochs/QEMU VBE registers: any of these modes can be switched to at run time) ---- */
 static void theme_apply(int id);
@@ -2126,7 +2131,7 @@ static struct win wins[N_APPS] = {
     [A_CLOCK]   = { 0, 0, 330, 40, 260, 310, "Clock" },
     [A_ABOUT]   = { 0, 0, 200, 60, 340, 288, "About LeactedOS" },
     [A_INSTALL] = { 0, 0, 140, 70, 380, 250, "LeactedOS Installer" },
-    [A_SETTINGS] = { 0, 0, 120, 40, 380, 372, "Settings" },
+    [A_SETTINGS] = { 0, 0, 120, 30, 380, 392, "Settings" },
     [A_TASK]    = { 0, 0, 100, 30, 380, 336, "Task Manager" },
     [A_CALC]    = { 0, 0, 260, 40, 232, 300, "Calculator" },
     [A_BROWSER] = { 0, 0, 20, 8, 600, 412, "Browser" },
@@ -3635,7 +3640,7 @@ static void cmd_help(void) {
     tputs("System\n");
     tputs(" disk fsupgrade date uptime mem about history\n");
     tputs(" vmprobe  report CPU VMX/SVM features (does not launch a VM)\n");
-    tputs(" theme xp|unity|kde  screen 640|800|1024|1280  beep [hz]  super  clear\n");
+    tputs(" theme xp|unity|kde|lmodern  screen 640|800|1024|1280  beep [hz]  super  clear\n");
     tputs(" reboot  shutdown  exit\n");
     tputs("PgUp / PgDn scroll the output.\n");
 }
@@ -3824,8 +3829,9 @@ static void run_cmd(char *line) {
             if (!kstrcmp(av[1], "xp")) t = TH_XP;
             else if (!kstrcmp(av[1], "unity") || !kstrcmp(av[1], "ubuntu")) t = TH_UNITY;
             else if (!kstrcmp(av[1], "kde")) t = TH_KDE;
+            else if (!kstrcmp(av[1], "lmodern")) t = TH_LMODERN;
         }
-        if (t < 0) { tprintf("Current theme: %s\nUsage: theme xp | unity | kde\n", themes[th_id].name); return; }
+        if (t < 0) { tprintf("Current theme: %s\nUsage: theme xp | unity | kde | lmodern\n", themes[th_id].name); return; }
         theme_apply(t); settings_save();
         tprintf("Theme: %s\n", themes[t].name);
     }
@@ -5208,57 +5214,65 @@ static void theme_preview(int x, int y, int id) {
         for (int k = 0; k < 3; k++) rect(x + 3, y + 9 + k * 8, 6, 6, k == 0 ? RGB(221, 72, 20) : RGB(150, 140, 130));
         gradient_v(x + 14, y + 10, 46, 8, t->ta1, t->ta2);
         fill_circle_aa(x + 18, y + 14, 2, RGB(221, 72, 20));
+    } else if (id == TH_LMODERN) {
+        rect(x + 1, y + 1, 62, 5, RGB(246, 246, 247)); rect(x + 1, y + 6, 62, 1, RGB(200, 204, 210));
+        rrect_aa(x + 3, y + 2, 14, 3, 1, 0, RGB(82, 148, 226));
+        rect(x + 1, y + 7, 62, 28, RGB(70, 130, 200));
+        rrect_aa(x + 8, y + 12, 36, 14, 3, 0, RGB(240, 240, 240)); rect(x + 8, y + 14, 36, 4, RGB(222, 225, 230));
+        rrect_aa(x + 14, y + 28, 36, 6, 3, 0, RGB(250, 250, 250));
+        for (int k = 0; k < 4; k++) fill_circle_aa(x + 20 + k * 8, y + 31, 2, k == 0 ? RGB(82, 148, 226) : RGB(150, 156, 164));
     } else {
         gradient_v(x + 1, y + 1, 62, 9, t->ta1, t->ta2);
         gradient_v(x + 1, y + 28, 62, 7, RGB(214, 220, 232), RGB(160, 170, 190));
         rect(x + 1, y + 28, 12, 7, RGB(60, 110, 190));
     }
 }
-#define SET_ROW(i) (24 + (i) * 46)
+#define SET_ROW(i) (24 + (i) * 40)
+#define SET_B (24 + N_THEMES * 40 + 4)      /* the rows below the theme list */
 static void settings_draw(int x, int y, int w, int h) {
     draw_str(x + 8, y + 8, "Appearance", C_TEXT);
     for (int i = 0; i < N_THEMES; i++) {
         int ry = y + SET_ROW(i);
         int sel = th_id == i;
-        rect(x + 6, ry, w - 12, 42, sel ? RGB(255, 255, 255) : C_FACE);
-        frame(x + 6, ry, w - 12, 42, sel ? RGB(49, 106, 197) : C_DARK);
-        theme_preview(x + 12, ry + 3, i);
-        draw_str(x + 88, ry + 8, themes[i].name, C_TEXT);
-        draw_str(x + 88, ry + 22, themes[i].blurb, C_DARK);
-        fill_circle_aa(x + w - 24, ry + 21, 6, C_DARK);
-        fill_circle_aa(x + w - 24, ry + 21, 5, C_LIGHT);
-        if (sel) fill_circle_aa(x + w - 24, ry + 21, 3, RGB(49, 106, 197));
+        rect(x + 6, ry, w - 12, 38, sel ? RGB(255, 255, 255) : C_FACE);
+        frame(x + 6, ry, w - 12, 38, sel ? RGB(49, 106, 197) : C_DARK);
+        theme_preview(x + 12, ry + 1, i);
+        draw_str(x + 88, ry + 6, themes[i].name, C_TEXT);
+        draw_str(x + 88, ry + 20, themes[i].blurb, C_DARK);
+        fill_circle_aa(x + w - 24, ry + 19, 6, C_DARK);
+        fill_circle_aa(x + w - 24, ry + 19, 5, C_LIGHT);
+        if (sel) fill_circle_aa(x + w - 24, ry + 19, 3, RGB(49, 106, 197));
     }
-    frame(x + 12, y + 168, 14, 14, C_DARK); rect(x + 13, y + 169, 12, 12, C_LIGHT);
-    if (show_icons) { line(x + 15, y + 175, x + 18, y + 179, C_BLACK); line(x + 18, y + 179, x + 24, y + 171, C_BLACK); line(x + 15, y + 174, x + 18, y + 178, C_BLACK); line(x + 18, y + 178, x + 24, y + 170, C_BLACK); }
-    draw_str(x + 34, y + 171, "Show desktop icons", C_TEXT);
-    draw_str(x + 8, y + 194, "Terminal text color", C_TEXT);
+    frame(x + 12, y + SET_B, 14, 14, C_DARK); rect(x + 13, y + SET_B + 1, 12, 12, C_LIGHT);
+    if (show_icons) { line(x + 15, y + SET_B + 7, x + 18, y + SET_B + 11, C_BLACK); line(x + 18, y + SET_B + 11, x + 24, y + SET_B + 3, C_BLACK); line(x + 15, y + SET_B + 6, x + 18, y + SET_B + 10, C_BLACK); line(x + 18, y + SET_B + 10, x + 24, y + SET_B + 2, C_BLACK); }
+    draw_str(x + 34, y + SET_B + 3, "Show desktop icons", C_TEXT);
+    draw_str(x + 8, y + SET_B + 26, "Terminal text color", C_TEXT);
     for (int i = 0; i < 4; i++) {
-        rect(x + 12 + i * 40, y + 208, 32, 18, term_cols[i]);
-        frame(x + 12 + i * 40, y + 208, 32, 18, i == term_color_idx ? RGB(255, 0, 255) : C_DARK);
+        rect(x + 12 + i * 40, y + SET_B + 40, 32, 18, term_cols[i]);
+        frame(x + 12 + i * 40, y + SET_B + 40, 32, 18, i == term_color_idx ? RGB(255, 0, 255) : C_DARK);
     }
-    draw_str(x + 8, y + 236, "Screen size", C_TEXT);
+    draw_str(x + 8, y + SET_B + 68, "Screen size", C_TEXT);
     for (int i = 0; i < N_MODES; i++) {
         char t[12]; ksnprintf(t, sizeof t, "%dx%d", scr_modes[i][0], scr_modes[i][1]);
         int bx = x + 12 + i * 88, sel = i == scr_mode;
-        rect(bx, y + 250, 82, 20, sel ? RGB(255, 255, 255) : C_FACE); frame(bx, y + 250, 82, 20, sel ? RGB(49, 106, 197) : C_DARK);
-        draw_str(bx + 41 - slen(t) * 4, y + 256, t, C_TEXT);
+        rect(bx, y + SET_B + 82, 82, 20, sel ? RGB(255, 255, 255) : C_FACE); frame(bx, y + SET_B + 82, 82, 20, sel ? RGB(49, 106, 197) : C_DARK);
+        draw_str(bx + 41 - slen(t) * 4, y + SET_B + 88, t, C_TEXT);
     }
-    draw_str(x + 8, y + 276, "Linux (experimental)", C_TEXT);
-    button(x + 12, y + 288, 220, 22, "Install LeactedOS Alpine...", 0);
+    draw_str(x + 8, y + SET_B + 108, "Linux (experimental)", C_TEXT);
+    button(x + 12, y + SET_B + 120, 220, 22, "Install LeactedOS Alpine...", 0);
     drawf(x + 8, y + h - 20, C_DARK, "%s", set_msg[0] ? set_msg : "Settings are kept in SETTINGS.CFG");
     button(x + w - 74, y + h - 30, 62, 22, "Close", 0);
 }
 static void settings_click(int rx, int ry) {
     int w = CW(A_SETTINGS), h = CH(A_SETTINGS);
     for (int i = 0; i < N_THEMES; i++)
-        if (inrect(rx, ry, 6, SET_ROW(i), w - 12, 42)) { theme_apply(i); settings_save(); return; }
-    if (inrect(rx, ry, 12, 168, 150, 14)) { show_icons = !show_icons; settings_save(); return; }
+        if (inrect(rx, ry, 6, SET_ROW(i), w - 12, 38)) { theme_apply(i); settings_save(); return; }
+    if (inrect(rx, ry, 12, SET_B, 150, 14)) { show_icons = !show_icons; settings_save(); return; }
     for (int i = 0; i < 4; i++)
-        if (inrect(rx, ry, 12 + i * 40, 208, 32, 18)) { term_color_idx = i; settings_save(); return; }
+        if (inrect(rx, ry, 12 + i * 40, SET_B + 40, 32, 18)) { term_color_idx = i; settings_save(); return; }
     for (int i = 0; i < N_MODES; i++)
-        if (inrect(rx, ry, 12 + i * 88, 250, 82, 20)) { if (i != scr_mode) { set_mode(i); settings_save(); } return; }
-    if (inrect(rx, ry, 12, 288, 220, 22)) { open_app(A_ALPINST); return; }
+        if (inrect(rx, ry, 12 + i * 88, SET_B + 82, 82, 20)) { if (i != scr_mode) { set_mode(i); settings_save(); } return; }
+    if (inrect(rx, ry, 12, SET_B + 120, 220, 22)) { open_app(A_ALPINST); return; }
     if (inrect(rx, ry, w - 74, h - 30, 62, 22)) close_app(A_SETTINGS);
 }
 
@@ -5919,6 +5933,14 @@ static void app_key(int a, int k) {
 #define START_W 84
 #define TB_X0 90
 #define LAUNCH_TOP (UBAR_H + 52)
+#define PANEL_H 28           /* LModern top panel */
+#define DOCK_P 42            /* LModern dock: pitch of the icons */
+#define DOCK_H 48
+#define LM_APP_W 124         /* the Applications button */
+#define LM_BX0 136           /* first window button in the panel */
+static int dock_w(void) { return N_PIN * DOCK_P + 12; }
+static int dock_x(void) { return (W - dock_w()) / 2; }
+static int dock_y(void) { return H - DOCK_H - 6; }
 
 static int area_x0, area_y0, area_y1;   /* usable desktop area for windows */
 static int sm_x, sm_y;                  /* start menu / dash position */
@@ -5956,7 +5978,21 @@ static void wp_kde(void) {              /* deep blue with a bright burst */
             bgimg[y * W + x] = c;
         }
 }
+static void wp_lmodern(void) {          /* soft blue with large translucent circles (drawn with the smooth shapes) */
+    for (int y = 0; y < H; y++) {
+        u32 c = mix(RGB(38, 104, 180), RGB(126, 184, 232), y, H - 1);
+        for (int x = 0; x < W; x++) back[y * W + x] = c;
+    }
+    clip_reset(); aa_alpha = 34;
+    fill_circle_aa(W * 78 / 100, H * 30 / 100, H * 36 / 100, RGB(255, 255, 255));
+    fill_circle_aa(W * 14 / 100, H * 88 / 100, H * 26 / 100, RGB(255, 255, 255));
+    ring_circle_aa(W * 78 / 100, H * 30 / 100, H * 48 / 100, 3, RGB(255, 255, 255));
+    ring_circle_aa(W * 14 / 100, H * 88 / 100, H * 36 / 100, 2, RGB(255, 255, 255));
+    aa_alpha = 255;
+    memcpy(bgimg, back, (size_t)W * H * 4);
+}
 static void build_wallpaper(void) {
+    if (th_id == TH_LMODERN) { wp_lmodern(); return; }
     if (th_id == TH_UNITY) wp_unity();
     else if (th_id == TH_KDE) wp_kde();
     else wp_xp();
@@ -6009,6 +6045,7 @@ static void theme_apply(int id) {
     if (id < 0 || id >= N_THEMES) id = 0;
     th_id = id; th = &themes[id];
     if (id == TH_UNITY) { area_x0 = LAUNCH_W; area_y0 = UBAR_H; area_y1 = H; sm_x = LAUNCH_W; sm_y = UBAR_H; }
+    else if (id == TH_LMODERN) { area_x0 = 0; area_y0 = PANEL_H; area_y1 = H - DOCK_H - 12; sm_x = 6; sm_y = PANEL_H + 2; }
     else { area_x0 = 0; area_y0 = 0; area_y1 = H - TB_H; sm_x = 2; sm_y = H - TB_H - SM_H; }
     start_open = 0;
     build_wallpaper();
@@ -6245,7 +6282,7 @@ static void on_rpress(int x, int y) {
     }
     start_open = 0;
     for (int i = nz - 1; i >= 0; i--) { struct win *w = &wins[zo[i]]; if (!w->min && inrect(x, y, w->x, w->y, w->w, w->h)) return; }
-    if (th_id == TH_UNITY ? (y < UBAR_H || x < LAUNCH_W) : y >= H - TB_H) return;
+    if (th_id == TH_UNITY ? (y < UBAR_H || x < LAUNCH_W) : th_id == TH_LMODERN ? (y < PANEL_H || inrect(x, y, dock_x(), dock_y(), dock_w(), DOCK_H)) : y >= H - TB_H) return;
     desk_focus = 1; desk_scan();
     if (show_icons) for (int i = 0; i < N_ICONS + desk_n; i++) if (inrect(x, y, icon_x(i), icon_y(i), 64, 56)) {
         if (i < N_ICONS) return;
@@ -6286,9 +6323,30 @@ static void min_rect(int a, int *x, int *y, int *w, int *h) {
     if (th_id == TH_UNITY) { *x = wn->x + 29; *y = wn->y + 7; *w = 16; *h = 16; }
     else { *x = wn->x + wn->w - 46; *y = wn->y + 6; *w = 18; *h = 18; }
 }
+static void lm_window(int a, int focus) {              /* LModern: flat, rounded, light */
+    struct win *w = &wins[a];
+    rrect_aa(w->x, w->y, w->w, w->h, 7, 0, focus ? th->frame_a : th->frame_i);
+    rrect_aa(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 6, 0, th->face);
+    u32 t1 = focus ? th->ta1 : th->ti1, t2 = focus ? th->ta2 : th->ti2;
+    rrect_aa(w->x + 1, w->y + 1, w->w - 2, 14, 6, 0, t1);
+    gradient_v(w->x + 1, w->y + 8, w->w - 2, TITLE_H - 6, t1, t2);
+    rect(w->x + 1, w->y + TITLE_H + 2, w->w - 2, 1, focus ? RGB(196, 200, 207) : RGB(218, 220, 224));
+    draw_str(w->x + 10, w->y + 11, w->title, focus ? th->txt_a : th->txt_i);
+    int bx, by, bw, bh;
+    close_rect(a, &bx, &by, &bw, &bh);
+    fill_circle_aa(bx + 9, by + 8, 7, focus ? RGB(224, 86, 76) : RGB(190, 194, 200));
+    line_aa(bx + 6, by + 5, bx + 12, by + 11, C_LIGHT); line_aa(bx + 12, by + 5, bx + 6, by + 11, C_LIGHT);
+    if (!(a >= N_PIN && a < A_EXT0)) {                   /* helper windows cannot be minimised */
+        min_rect(a, &bx, &by, &bw, &bh);
+        fill_circle_aa(bx + 9, by + 8, 7, focus ? RGB(150, 160, 172) : RGB(190, 194, 200));
+        rect(bx + 5, by + 8, 8, 2, C_LIGHT);
+    }
+    app_draw(a, CX(a), CY(a), CW(a), CH(a));
+}
 static void draw_window(int a) {
     struct win *w = &wins[a];
     int focus = top_app() == a;
+    if (th_id == TH_LMODERN) { lm_window(a, focus); return; }
     rect(w->x, w->y, w->w, w->h, focus ? th->frame_a : th->frame_i);
     gradient_v(w->x + 3, w->y + 3, w->w - 6, TITLE_H, focus ? th->ta1 : th->ti1, focus ? th->ta2 : th->ti2);
     u32 tc = focus ? th->txt_a : th->txt_i;
@@ -6411,13 +6469,73 @@ static void bar_unity(void) {
     drawf(W - 52, 8, RGB(235, 232, 226), "%02d:%02d", cached_rtc.h, cached_rtc.m);
     rect(W - 66, 6, 6, 12, RGB(190, 186, 178)); rect(W - 74, 10, 4, 8, RGB(190, 186, 178));
 }
+static int lm_bw(void) {
+    int n = tb_count(), avail = W - LM_BX0 - 92;
+    if (n <= 0) return 120;
+    int bw = avail / n - 4;
+    return bw > 120 ? 120 : bw;
+}
+static void bar_lmodern(void) {
+    /* top panel */
+    rect(0, 0, W, PANEL_H, RGB(247, 247, 248));
+    rect(0, PANEL_H - 1, W, 1, RGB(200, 204, 210));
+    int hot = inrect(mx, my, 0, 0, LM_APP_W + 6, PANEL_H) || start_open;
+    rrect_aa(6, 3, LM_APP_W, PANEL_H - 7, 9, 0, hot ? RGB(214, 228, 246) : RGB(236, 238, 241));
+    fill_circle_aa(20, PANEL_H / 2 - 1, 7, RGB(82, 148, 226));
+    fill_circle_aa(20, PANEL_H / 2 - 1, 3, RGB(255, 255, 255));
+    draw_str(34, 9, "Applications", RGB(46, 52, 54));
+    int bx = LM_BX0, bw = lm_bw();
+    for (int a = 0; a < N_APPS; a++) {
+        if (!wins[a].open) continue;
+        int active = top_app() == a && !wins[a].min, over = inrect(mx, my, bx, 3, bw, PANEL_H - 7);
+        rrect_aa(bx, 3, bw, PANEL_H - 7, 9, 0, active ? RGB(206, 224, 246) : over ? RGB(232, 234, 238) : RGB(240, 241, 243));
+        if (active) rrect_aa(bx, 3, bw, PANEL_H - 7, 9, 1, RGB(120, 170, 232));
+        char b[24]; bar_title(wins[a].title, bw, b);
+        draw_str(bx + 10, 9, b, wins[a].min ? RGB(130, 136, 144) : RGB(46, 52, 54));
+        bx += bw + 4;
+    }
+    clock_refresh();
+    drawf(W - 52, 9, RGB(46, 52, 54), "%02d:%02d", cached_rtc.h, cached_rtc.m);
+    fill_circle_aa(W - 66, PANEL_H / 2 - 1, 4, net_ip ? RGB(70, 170, 90) : RGB(170, 174, 180));
+    fill_circle_aa(W - 80, PANEL_H / 2 - 1, 4, au_mute ? RGB(200, 90, 80) : RGB(82, 148, 226));
+    /* the dock */
+    int dx = dock_x(), dy = dock_y(), dw = dock_w();
+    aa_alpha = 215; rrect_aa(dx, dy, dw, DOCK_H, 14, 0, RGB(255, 255, 255)); aa_alpha = 255;
+    rrect_aa(dx, dy, dw, DOCK_H, 14, 1, RGB(190, 196, 204));
+    for (int i = 0; i < N_PIN; i++) {
+        int ix = dx + 6 + i * DOCK_P;
+        int over = inrect(mx, my, ix, dy + 2, DOCK_P, DOCK_H - 4);
+        if (over || (wins[i].open && top_app() == i)) { aa_alpha = over ? 90 : 60; rrect_aa(ix + 1, dy + 4, DOCK_P - 2, DOCK_H - 8, 9, 0, RGB(82, 148, 226)); aa_alpha = 255; }
+        draw_icon(i, ix + (DOCK_P - 32) / 2, dy + 5 - (over ? 2 : 0));
+        if (wins[i].open) fill_circle_aa(ix + DOCK_P / 2, dy + DOCK_H - 5, 2, RGB(82, 148, 226));
+    }
+}
 static void draw_bar(void) {
-    if (th_id == TH_UNITY) bar_unity();
+    if (th_id == TH_LMODERN) bar_lmodern();
+    else if (th_id == TH_UNITY) bar_unity();
     else if (th_id == TH_KDE) bar_kde();
     else bar_xp();
 }
 
+static void startmenu_lmodern(void) {
+    static const u32 bc[N_PIN] = { RGB(60, 60, 70), RGB(60, 110, 220), RGB(220, 60, 50), RGB(240, 200, 60), RGB(120, 120, 130),
+                                    RGB(40, 100, 220), RGB(80, 160, 80), RGB(140, 146, 160), RGB(60, 170, 70), RGB(90, 100, 120), RGB(40, 110, 220) };
+    rrect_aa(sm_x, sm_y, SM_W, SM_H, 9, 0, RGB(250, 250, 250)); rrect_aa(sm_x, sm_y, SM_W, SM_H, 9, 1, th->menu_edge);
+    draw_str(sm_x + 14, sm_y + 12, "Applications", RGB(120, 126, 134));
+    rect(sm_x + 10, sm_y + SM_HEAD - 3, SM_W - 20, 1, RGB(226, 229, 233));
+    for (int i = 0; i < SM_N; i++) {
+        int iy = sm_y + SM_HEAD + i * SM_ITEM;
+        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "Restart" : "Shut Down";
+        if (i == N_PIN + 2) rect(sm_x + 10, iy - 1, SM_W - 20, 1, RGB(226, 229, 233));
+        int hot = inrect(mx, my, sm_x, iy, SM_W, SM_ITEM);
+        if (hot) rrect_aa(sm_x + 4, iy + 1, SM_W - 8, SM_ITEM - 2, 6, 0, th->menu_hl);
+        u32 ic = i < N_PIN ? bc[i] : i == N_PIN ? RGB(150, 70, 200) : i == N_PIN + 1 ? RGB(240, 140, 30) : i == N_PIN + 2 ? RGB(90, 160, 220) : RGB(210, 70, 60);
+        fill_circle_aa(sm_x + 20, iy + SM_ITEM / 2, 5, ic);
+        draw_str(sm_x + 34, iy + 8, t, hot ? th->menu_hl_fg : th->menu_fg);
+    }
+}
 static void draw_startmenu(void) {
+    if (th_id == TH_LMODERN) { startmenu_lmodern(); return; }
     rect(sm_x, sm_y, SM_W, SM_H, th->menu_bg); frame(sm_x, sm_y, SM_W, SM_H, th->menu_edge);
     gradient_v(sm_x + 1, sm_y + 1, SM_W - 2, SM_HEAD - 1, th->menu_h1, th->menu_h2);
     rect(sm_x + 6, sm_y + 3, 32, 24, C_LIGHT);
@@ -6474,6 +6592,24 @@ static int panel_press(int x, int y, int was_open) {
             if (y < LAUNCH_TOP) { start_open = !was_open; return 1; }
             int i = (y - LAUNCH_TOP) / LAUNCH_SLOT;
             if (i >= 0 && i < N_PIN) toggle_app(i);
+            return 1;
+        }
+        return 0;
+    }
+    if (th_id == TH_LMODERN) {
+        if (y < PANEL_H) {
+            if (x < LM_APP_W + 6) { start_open = !was_open; return 1; }
+            int bx = LM_BX0, bw = lm_bw();
+            for (int a = 0; a < N_APPS; a++) {
+                if (!wins[a].open) continue;
+                if (inrect(x, y, bx, 3, bw, PANEL_H - 7)) { toggle_app(a); return 1; }
+                bx += bw + 4;
+            }
+            return 1;
+        }
+        if (inrect(x, y, dock_x(), dock_y(), dock_w(), DOCK_H)) {
+            int i = (x - dock_x() - 6) / DOCK_P;
+            if (x >= dock_x() + 6 && i >= 0 && i < N_PIN) toggle_app(i);
             return 1;
         }
         return 0;
@@ -6709,11 +6845,11 @@ static void setup_draw(void) {
         draw_str(cx, cy + 210, "Names are stored in capital letters. Files go in USERS\\<your name>.", C_DARK);
     } else if (setup_page == 2) {
         for (int i = 0; i < N_THEMES; i++) {
-            int tx = cx + i * 144, sel = i == setup_theme;
-            if (sel) rect(tx - 4, cy - 4, 136, 100, RGB(49, 106, 197));
-            theme_preview(tx + 20, cy + 4, i);
-            draw_str_c(tx + 52, cy + 48, themes[i].name, sel ? C_LIGHT : C_TEXT);
-            draw_str_c(tx + 52, cy + 64, themes[i].menu_title, sel ? RGB(220, 230, 250) : C_DARK);
+            int tx = cx + i * 108, sel = i == setup_theme;
+            if (sel) rect(tx - 4, cy - 4, 104, 100, RGB(49, 106, 197));
+            theme_preview(tx + 18, cy + 4, i);
+            draw_str_c(tx + 50, cy + 48, themes[i].name, sel ? C_LIGHT : C_TEXT);
+            draw_str_c(tx + 50, cy + 64, themes[i].menu_title, sel ? RGB(220, 230, 250) : C_DARK);
         }
         draw_str(cx, cy + 120, "Click a look or use the left/right keys. You can change it later", C_DARK);
         draw_str(cx, cy + 134, "in Settings.", C_DARK);
@@ -6745,7 +6881,7 @@ static void setup_click(int mx_, int my_) {
         if (inrect(mx_, my_, cx, cy + 114, 220, 20)) setup_field = 2;
         if (inrect(mx_, my_, cx, cy + 164, 220, 20)) setup_field = 3;
     }
-    if (setup_page == 2) for (int i = 0; i < N_THEMES; i++) if (inrect(mx_, my_, cx + i * 144 - 4, cy - 4, 136, 100)) { setup_theme = i; th_id = i; theme_apply(i); }
+    if (setup_page == 2) for (int i = 0; i < N_THEMES; i++) if (inrect(mx_, my_, cx + i * 108 - 4, cy - 4, 104, 100)) { setup_theme = i; th_id = i; theme_apply(i); }
 }
 
 static int lg_active, lg_boot;

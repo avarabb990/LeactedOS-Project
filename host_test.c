@@ -307,12 +307,30 @@ int main(void) {
     start_open = 1; frame_out("t8b_kde_menu.ppm"); start_open = 0;
     cmd("theme xp"); assert(th_id == TH_XP);
     frame_out("t9_xp.ppm");
+    /* LModern: light XFCE-style theme with a top panel and a bottom dock */
+    { for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+      cmd("theme lmodern"); assert(th_id == TH_LMODERN && area_y0 == PANEL_H);
+      wins[A_TERM].x = 60; wins[A_TERM].y = 50; wins[A_SETTINGS].x = 250; wins[A_SETTINGS].y = 40;
+      open_app(A_TERM); open_app(A_SETTINGS); open_app(A_CALC);
+      mx = 300; my = 300; start_open = 0; frame_out("t43_lmodern.ppm");
+      start_open = 1; mx = 40; my = PANEL_H + 40; frame_out("t43b_lmodern_menu.ppm"); start_open = 0;
+      mx = dock_x() + 6 + 3 * DOCK_P + 20; my = dock_y() + 20; frame_out("t43c_lmodern_dock_hover.ppm");
+      int n0 = tb_count(); click(dock_x() + 6 + A_CLOCK * DOCK_P + 20, dock_y() + 20); assert(wins[A_CLOCK].open && tb_count() == n0 + 1);
+      click(dock_x() + 6 + A_CLOCK * DOCK_P + 20, dock_y() + 20); assert(wins[A_CLOCK].min);              /* dock toggles like a launcher */
+      click(20, 12); assert(start_open); click(20, 12); assert(!start_open);                                /* Applications button */
+      click(LM_BX0 + 10, 12); assert(wins[A_TERM].open);                                                    /* panel window button */
+      int cx1, cy1, cw1, ch1; raise_app(A_SETTINGS); close_rect(A_SETTINGS, &cx1, &cy1, &cw1, &ch1);
+      click(cx1 + 9, cy1 + 8); assert(!wins[A_SETTINGS].open);                                              /* round close button */
+      ctx_on = 0; click(10, 5); assert(!ctx_on);                                                            /* the panel is not the desktop */
+      for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
+      cmd("theme xp"); assert(th_id == TH_XP);
+    }
     /* screen sizes: switch in Settings, desktop is redrawn at the new size, the choice is saved and reloaded */
     { for (int k = 0; k < N_APPS; k++) if (wins[k].open) close_app(k);
       open_app(A_SETTINGS); open_app(A_TERM); open_app(A_FILES); open_app(A_BROWSER);
       for (int i = 1; i < N_MODES; i++) {
           int ex = CX(A_SETTINGS), ey = CY(A_SETTINGS); raise_app(A_SETTINGS);
-          click(ex + 12 + i * 88 + 10, ey + 250 + 5);
+          click(ex + 12 + i * 88 + 10, ey + SET_B + 82 + 5);
           assert(scr_mode == i && W == scr_modes[i][0] && H == scr_modes[i][1]);
           for (int k = 0; k < N_APPS; k++) if (wins[k].open) assert(wins[k].y <= H - 26 && wins[k].x <= W - 80);
           char fn[40]; snprintf(fn, sizeof fn, "t61_screen%d.ppm", i); frame_out(fn);
@@ -331,10 +349,10 @@ int main(void) {
     /* settings window click: pick KDE row, toggle icons, term colour */
     raise_app(A_SETTINGS); int sx = CX(A_SETTINGS), sy = CY(A_SETTINGS);
     click(sx + 100, sy + SET_ROW(2) + 10); assert(th_id == TH_KDE);
-    click(sx + 20, sy + 172); assert(!show_icons);
-    click(sx + 20 + 2 * 40, sy + 215); assert(term_color_idx == 2);
+    click(sx + 20, sy + SET_B + 4); assert(!show_icons);
+    click(sx + 20 + 2 * 40, sy + SET_B + 47); assert(term_color_idx == 2);
     frame_out("t10_kde_settings_noicons.ppm");
-    click(sx + 20, sy + 172); assert(show_icons);
+    click(sx + 20, sy + SET_B + 4); assert(show_icons);
     /* task manager: end task */
     tsel = A_SETTINGS;
     raise_app(A_TASK); int tx = CX(A_TASK), ty = CY(A_TASK);
