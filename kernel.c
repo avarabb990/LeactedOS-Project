@@ -306,9 +306,149 @@ static void line(int x0, int y0, int x1, int y1, u32 c) {
         if (e2 <= dx) { err += dx; y0 += sy; }
     }
 }
-static int isqrt(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
+static u32 isqrt32(u32 n) {                       /* floor(sqrt(n)), 16 steps */
+    u32 r = 0, b = 1u << 30;
+    while (b > n) b >>= 2;
+    while (b) { if (n >= r + b) { n -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
+    return r;
+}
+static int isqrt(int n) { return n <= 0 ? 0 : (int)isqrt32((u32)n); }
 static void fill_circle(int cx, int cy, int r, u32 c) {
     for (int dy = -r; dy <= r; dy++) { int dx = isqrt(r * r - dy * dy); rect(cx - dx, cy + dy, 2 * dx + 1, 1, c); }
+}
+
+/* ---- smooth (anti-aliased) shapes ----------------------------------------------------------------------------------
+ * Integer maths only.  A pixel on the edge gets the shape colour blended with what is already there, by how much of the
+ * pixel the shape covers (16 steps).  Work is only done on the edge pixels; the inside is filled with the fast rect().
+ * Distances are kept in half pixels: a circle of radius r has R2 = 2r+1 around a pixel centre; the round corner of a
+ * rounded rectangle has R2 = 2r around the corner point between four pixels. */
+static int aa_alpha = 255;                                   /* 0..255: how opaque the smooth shapes are (LModern uses this for glass) */
+static void aa_px(int x, int y, u32 c, int a16) {            /* a16: 0..16 coverage */
+    if (a16 <= 0 || x < clx0 || x >= clx1 || y < cly0 || y >= cly1) return;
+    if (aa_alpha < 255) a16 = a16 * aa_alpha / 255;
+    if (a16 <= 0) return;
+    u32 *d = &back[y * W + x];
+    if (a16 >= 16) { *d = c; return; }
+    u32 b = *d;
+    int r = (((b >> 16) & 255) * (16 - a16) + ((c >> 16) & 255) * a16) >> 4;
+    int g = (((b >> 8) & 255) * (16 - a16) + ((c >> 8) & 255) * a16) >> 4;
+    int bl = ((b & 255) * (16 - a16) + (c & 255) * a16) >> 4;
+    *d = RGB(r, g, bl);
+}
+/* One row of a disc: pixel k (0,1,2.. away from the centre line) has the offset 2k+off half pixels.  Gives the last fully covered
+ * k (kf, -1 if none) and the first k that is not covered at all (kz). */
+static void aa_row(int R2, int dy2, int off, int *kf, int *kz) {
+    int rf = (R2 - 1) * (R2 - 1) - dy2 * dy2, rz = (R2 + 1) * (R2 + 1) - dy2 * dy2;
+    int f = -1, z = 0;
+    if (rf >= 0) { int sq = (int)isqrt32((u32)rf); f = sq - off >= 0 ? (sq - off) / 2 : -1; }
+    if (rz > 0) { int sq = (int)isqrt32((u32)(rz - 1)) + 1; z = (sq - off + 1) / 2; if (z < 0) z = 0; }       /* smallest k with (2k+off)^2 >= rz */
+    *kf = f; *kz = z;
+}
+static int aa_cov(int R2, int dy2, int off, int k, int kf, int kz) {      /* coverage 0..16 of pixel k */
+    if (k <= kf) return 16;
+    if (k >= kz) return 0;
+    int dx2 = 2 * k + off;
+    int d16 = (int)isqrt32((u32)(256 * (dx2 * dx2 + dy2 * dy2)));         /* distance in 1/16 half pixels */
+    int a = (16 * (R2 + 1) - d16) / 2;
+    return a < 0 ? 0 : a > 16 ? 16 : a;
+}
+static void aa_rect(int x, int y, int w, int h, u32 c) {               /* solid part: the fast fill, or blended when the shapes are translucent */
+    if (aa_alpha >= 255) { rect(x, y, w, h, c); return; }
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) aa_px(x + i, y + j, c, 16);
+}
+static void fill_circle_aa(int cx, int cy, int r, u32 c) {
+    if (r < 0) return;
+    int R2 = 2 * r + 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int kf, kz; aa_row(R2, 2 * dy, 0, &kf, &kz);
+        if (kf >= 0) aa_rect(cx - kf, cy + dy, 2 * kf + 1, 1, c);
+        for (int k = kf + 1; k < kz; k++) {
+            int a = aa_cov(R2, 2 * dy, 0, k, kf, kz);
+            aa_px(cx - k, cy + dy, c, a); aa_px(cx + k, cy + dy, c, a);
+        }
+    }
+}
+static void ring_circle_aa(int cx, int cy, int r, int t, u32 c) {          /* outline: t pixels thick, inside the radius r */
+    if (r < 0 || t <= 0) return;
+    if (t > r) { fill_circle_aa(cx, cy, r, c); return; }
+    int Ro = 2 * r + 1, Ri = 2 * (r - t) + 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int kfo, kzo, kfi, kzi;
+        aa_row(Ro, 2 * dy, 0, &kfo, &kzo);
+        aa_row(Ri, 2 * dy, 0, &kfi, &kzi);
+        int k = kfi + 1;                                                    /* everything up to kfi is the hole */
+        while (k < kzo) {
+            if (k >= kzi && k <= kfo) {                                      /* solid part of the ring */
+                int e = kfo; if (k == 0) { aa_rect(cx, cy + dy, 1, 1, c); k = 1; }
+                if (k <= e) { aa_rect(cx - e, cy + dy, e - k + 1, 1, c); aa_rect(cx + k, cy + dy, e - k + 1, 1, c); }
+                k = e + 1; continue;
+            }
+            int a = aa_cov(Ro, 2 * dy, 0, k, kfo, kzo) - aa_cov(Ri, 2 * dy, 0, k, kfi, kzi);
+            if (a > 0) { aa_px(cx - k, cy + dy, c, a); if (k) aa_px(cx + k, cy + dy, c, a); }
+            k++;
+        }
+    }
+}
+/* rounded rectangle: filled (t == 0) or an outline of thickness t */
+static void rrect_aa(int x, int y, int w, int h, int r, int t, u32 c) {
+    if (w <= 0 || h <= 0) return;
+    int m = (w < h ? w : h) / 2;
+    if (r > m) r = m;
+    if (r < 0) r = 0;
+    if (t < 0) t = 0;
+    if (t > m) t = m;
+    if (t >= m && t > 0) t = 0;                                              /* thicker than half the size: it is solid */
+    if (t == 0 && r == 0) { aa_rect(x, y, w, h, c); return; }
+    int Ro = 2 * r, Ri = r > t ? 2 * (r - t) : 0;
+    for (int j = y; j < y + h; j++) {
+        int top = j < y + r, bot = j >= y + h - r;
+        int inband = top || bot;
+        int dy2 = top ? 2 * (y + r - j) - 1 : 2 * (j - (y + h - r)) + 1;
+        int edge = (j - y < t) || (y + h - 1 - j < t);                        /* a full-width strip of the outline */
+        if (!inband) {
+            if (t == 0 || edge) aa_rect(x, j, w, 1, c);
+            else { aa_rect(x, j, t, 1, c); aa_rect(x + w - t, j, t, 1, c); }
+            continue;
+        }
+        int kfo, kzo; aa_row(Ro, dy2, 1, &kfo, &kzo);
+        if (kzo > r) kzo = r;
+        if (kfo >= r) kfo = r - 1;
+        if (t == 0) {
+            int a0 = x + r - 1 - kfo, a1 = x + w - r + kfo;                    /* solid span between the two corners' full pixels */
+            aa_rect(a0, j, a1 - a0 + 1, 1, c);
+            for (int k = kfo + 1; k < kzo; k++) {
+                int a = aa_cov(Ro, dy2, 1, k, kfo, kzo);
+                aa_px(x + r - 1 - k, j, c, a); aa_px(x + w - r + k, j, c, a);
+            }
+            continue;
+        }
+        if (edge) aa_rect(x + r, j, w - 2 * r, 1, c);                           /* the straight part between the corners */
+        int kfi = -1, kzi = 0;
+        if (Ri > 0) { aa_row(Ri, dy2, 1, &kfi, &kzi); if (kfi >= r) kfi = r - 1; }
+        int k = kfi + 1;
+        while (k < kzo) {
+            if (k >= kzi && k <= kfo) {
+                int e = kfo;
+                aa_rect(x + r - 1 - e, j, e - k + 1, 1, c); aa_rect(x + w - r + k, j, e - k + 1, 1, c);
+                k = e + 1; continue;
+            }
+            int a = aa_cov(Ro, dy2, 1, k, kfo, kzo) - (Ri > 0 ? aa_cov(Ri, dy2, 1, k, kfi, kzi) : 0);
+            if (a > 0) { aa_px(x + r - 1 - k, j, c, a); aa_px(x + w - r + k, j, c, a); }
+            k++;
+        }
+    }
+}
+static void line_aa(int x0, int y0, int x1, int y1, u32 c) {                 /* Wu's line, 1 pixel wide */
+    int steep = (y1 > y0 ? y1 - y0 : y0 - y1) > (x1 > x0 ? x1 - x0 : x0 - x1);
+    if (steep) { int t = x0; x0 = y0; y0 = t; t = x1; x1 = y1; y1 = t; }
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+    int dx = x1 - x0, dy = y1 - y0;
+    int grad = dx ? (dy * 256) / dx : 0, yy = y0 * 256 + 128;                  /* the line passes y*256+128 at the pixel centre */
+    for (int x = x0; x <= x1; x++, yy += grad) {
+        int yi = (yy - 128) >> 8, fr = ((yy - 128) & 255) >> 4;                 /* fr: 0..15 sixteenths below yi */
+        if (steep) { aa_px(yi, x, c, 16 - fr); aa_px(yi + 1, x, c, fr); }
+        else       { aa_px(x, yi, c, 16 - fr); aa_px(x, yi + 1, c, fr); }
+    }
 }
 static void draw_char_s(int x, int y, char ch, u32 c, int s) {
     if ((u8)ch < 32 || (u8)ch > 127) ch = '?';
@@ -2073,6 +2213,13 @@ static void x_line(int x0, int y0, int x1, int y1, u32 c) {
         line(xox + x0, xoy + y0, xox + x1, xoy + y1, c);
 }
 static void x_circle(int cx, int cy, int r, u32 c) { if (xdraw && r >= 0 && r <= 300) fill_circle(xox + XC(cx), xoy + XC(cy), r, c); }
+static void x_circle_aa(int cx, int cy, int r, u32 c) { if (xdraw && r >= 0 && r <= 300) fill_circle_aa(xox + XC(cx), xoy + XC(cy), r, c); }
+static void x_ring_aa(int cx, int cy, int r, int t, u32 c) { if (xdraw && r >= 0 && r <= 300) ring_circle_aa(xox + XC(cx), xoy + XC(cy), r, t, c); }
+static void x_rrect(int x, int y, int w, int h, int r, int t, u32 c) { if (xdraw && w <= 4000 && h <= 4000) rrect_aa(xox + XC(x), xoy + XC(y), w, h, r, t, c); }
+static void x_line_aa(int x0, int y0, int x1, int y1, u32 c) {
+    if (xdraw && x0 > -4000 && x0 < 4000 && y0 > -4000 && y0 < 4000 && x1 > -4000 && x1 < 4000 && y1 > -4000 && y1 < 4000)
+        line_aa(xox + x0, xoy + y0, xox + x1, xoy + y1, c);
+}
 static void x_pixel(int x, int y, u32 c) { if (xdraw) pset(xox + XC(x), xoy + XC(y), c); }
 static int x_text(int x, int y, const char *s, u32 c) { if (!xdraw || !s) return x; return draw_str_s(xox + XC(x), xoy + XC(y), s, c, 1) - xox; }
 static int x_text_scaled(int x, int y, const char *s, u32 c, int sc) {
@@ -2327,6 +2474,7 @@ static struct leact_api xapi = {
     .storage_info = x_storage_info, .storage_read = x_storage_read, .storage_write = x_storage_write,
     .storage_delete = x_storage_delete, .storage_mkdir = x_storage_mkdir, .storage_list = x_storage_list,
     .huge_mem = x_huge_mem,
+    .circle_aa = x_circle_aa, .ring_aa = x_ring_aa, .rrect = x_rrect, .line_aa = x_line_aa,
     .net_up = x_net_up, .dns_lookup = x_dns_lookup, .tcp_connect = x_tcp_connect, .tcp_state = x_tcp_state,
     .tcp_send = x_tcp_send, .tcp_recv = x_tcp_recv, .tcp_eof = x_tcp_eof, .tcp_close = x_tcp_close,
 };
@@ -4099,8 +4247,8 @@ static void ow_draw(int x, int y, int w, int h) {
         draw_str(x + 44, ry + 8, ow_apps[i], C_TEXT);
         draw_str(x + 44, ry + 21, ow_desc[i], C_DARK);
         if (i == ow_rec) draw_str(x + w - 108, ry + 8, "recommended", RGB(0, 110, 0));
-        fill_circle(x + w - 24, ry + 26, 5, C_DARK); fill_circle(x + w - 24, ry + 26, 4, C_LIGHT);
-        if (sel) fill_circle(x + w - 24, ry + 26, 2, RGB(49, 106, 197));
+        fill_circle_aa(x + w - 24, ry + 26, 5, C_DARK); fill_circle_aa(x + w - 24, ry + 26, 4, C_LIGHT);
+        if (sel) fill_circle_aa(x + w - 24, ry + 26, 2, RGB(49, 106, 197));
     }
     if (ow_msg[0]) draw_str(x + 6, y + h - 46, ow_msg, RGB(190, 20, 20));
     button(x + w - 146, y + h - 30, 62, 22, "Open", 0);
@@ -4969,8 +5117,8 @@ static void install_draw(int x, int y, int w, int h) {
         int ry = y + 52 + row * 18; row++;
         int sel = d == inst_sel;
         if (sel) rect(x + 8, ry - 2, w - 16, 16, RGB(255, 255, 255));
-        fill_circle(x + 18, ry + 5, 5, C_DARK); fill_circle(x + 18, ry + 5, 4, C_LIGHT);
-        if (sel) fill_circle(x + 18, ry + 5, 2, RGB(49, 106, 197));
+        fill_circle_aa(x + 18, ry + 5, 5, C_DARK); fill_circle_aa(x + 18, ry + 5, 4, C_LIGHT);
+        if (sel) fill_circle_aa(x + 18, ry + 5, 2, RGB(49, 106, 197));
         char m[14], t[16]; kstrcpy(m, drv[d].model, sizeof m); dtype_str(d, t, sizeof t);
         drawf(x + 30, ry + 1, C_TEXT, "%c: %s", 'C' + d, m);
         drawf(x + 216, ry + 1, C_DARK, "%u MB", drv[d].sectors / 2048);
@@ -5059,7 +5207,7 @@ static void theme_preview(int x, int y, int id) {
         rect(x + 1, y + 6, 10, 29, RGB(48, 42, 40));
         for (int k = 0; k < 3; k++) rect(x + 3, y + 9 + k * 8, 6, 6, k == 0 ? RGB(221, 72, 20) : RGB(150, 140, 130));
         gradient_v(x + 14, y + 10, 46, 8, t->ta1, t->ta2);
-        fill_circle(x + 18, y + 14, 2, RGB(221, 72, 20));
+        fill_circle_aa(x + 18, y + 14, 2, RGB(221, 72, 20));
     } else {
         gradient_v(x + 1, y + 1, 62, 9, t->ta1, t->ta2);
         gradient_v(x + 1, y + 28, 62, 7, RGB(214, 220, 232), RGB(160, 170, 190));
@@ -5077,9 +5225,9 @@ static void settings_draw(int x, int y, int w, int h) {
         theme_preview(x + 12, ry + 3, i);
         draw_str(x + 88, ry + 8, themes[i].name, C_TEXT);
         draw_str(x + 88, ry + 22, themes[i].blurb, C_DARK);
-        fill_circle(x + w - 24, ry + 21, 6, C_DARK);
-        fill_circle(x + w - 24, ry + 21, 5, C_LIGHT);
-        if (sel) fill_circle(x + w - 24, ry + 21, 3, RGB(49, 106, 197));
+        fill_circle_aa(x + w - 24, ry + 21, 6, C_DARK);
+        fill_circle_aa(x + w - 24, ry + 21, 5, C_LIGHT);
+        if (sel) fill_circle_aa(x + w - 24, ry + 21, 3, RGB(49, 106, 197));
     }
     frame(x + 12, y + 168, 14, 14, C_DARK); rect(x + 13, y + 169, 12, 12, C_LIGHT);
     if (show_icons) { line(x + 15, y + 175, x + 18, y + 179, C_BLACK); line(x + 18, y + 179, x + 24, y + 171, C_BLACK); line(x + 15, y + 174, x + 18, y + 178, C_BLACK); line(x + 18, y + 178, x + 24, y + 170, C_BLACK); }
@@ -6148,10 +6296,10 @@ static void draw_window(int a) {
     close_rect(a, &bx, &by, &bw, &bh);
     if (th_id == TH_UNITY) {
         draw_str(w->x + 54, w->y + 11, w->title, tc);
-        fill_circle(bx + 8, by + 8, 7, focus ? RGB(221, 72, 20) : RGB(110, 108, 100));
+        fill_circle_aa(bx + 8, by + 8, 7, focus ? RGB(221, 72, 20) : RGB(110, 108, 100));
         line(bx + 5, by + 5, bx + 11, by + 11, C_LIGHT); line(bx + 11, by + 5, bx + 5, by + 11, C_LIGHT);
         min_rect(a, &bx, &by, &bw, &bh);
-        fill_circle(bx + 8, by + 8, 7, RGB(110, 108, 100));
+        fill_circle_aa(bx + 8, by + 8, 7, RGB(110, 108, 100));
         rect(bx + 4, by + 9, 8, 2, C_LIGHT);
     } else if (th_id == TH_KDE) {
         draw_str(w->x + 9, w->y + 11, w->title, tc);
@@ -6221,7 +6369,7 @@ static void bar_kde(void) {
     rect(0, H - TB_H, W, 1, C_LIGHT);
     gradient_v(0, H - TB_H, START_W, TB_H, RGB(100, 150, 218), RGB(52, 102, 182));
     rect(START_W, H - TB_H, 1, TB_H, RGB(60, 96, 160));
-    fill_circle(16, H - TB_H / 2, 10, C_LIGHT);
+    fill_circle_aa(16, H - TB_H / 2, 10, C_LIGHT);
     draw_str(12, H - TB_H / 2 - 4, "K", RGB(40, 90, 180));
     draw_str(34, H - TB_H + 10, "Menu", C_LIGHT);
     int bx = TB_X0, bw = tb_bw();
@@ -6243,7 +6391,7 @@ static void bar_unity(void) {
     rect(0, UBAR_H, LAUNCH_W, H - UBAR_H, RGB(48, 42, 40));
     rect(LAUNCH_W - 1, UBAR_H, 1, H - UBAR_H, RGB(24, 18, 20));
     gradient_v(0, UBAR_H, LAUNCH_W - 1, 52, RGB(240, 110, 50), RGB(200, 60, 20));
-    fill_circle(25, UBAR_H + 26, 15, C_LIGHT);
+    fill_circle_aa(25, UBAR_H + 26, 15, C_LIGHT);
     fill_circle(25, UBAR_H + 26, 10, RGB(220, 80, 30));
     fill_circle(25, UBAR_H + 26, 5, C_LIGHT);
     for (int i = 0; i < N_PIN; i++) {

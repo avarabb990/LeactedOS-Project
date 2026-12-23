@@ -15,7 +15,7 @@
 
 #define LAPP_MAGIC        0x5050414Cu     /* "LAPP" (little endian) */
 #define LAPP_FORMAT       1
-#define LAPP_API_VERSION  6
+#define LAPP_API_VERSION  7
 #define LAPP_HDR_SIZE     64
 #define LAPP_MAX_MEM      65536u          /* image + bss must fit in 64 KB ... */
 #define LAPP_MAX_RELOC    4096u
@@ -152,6 +152,12 @@ struct leact_api {
     int      (*tcp_recv)(int h, void *buf, int max);                 /* bytes copied out (0 if nothing is waiting) */
     int      (*tcp_eof)(int h);                                      /* 1: the other side closed and everything was read, or the connection failed */
     void     (*tcp_close)(int h);                                    /* done with it (graceful close; the handle is freed for you) */
+
+    /* ---- API v7: smooth (anti-aliased) shapes; edge pixels are blended with what is already on screen. Colours are 0xRRGGBB ---- */
+    void     (*circle_aa)(int cx, int cy, int r, uint32_t c);        /* filled, like circle(), but with soft edges */
+    void     (*ring_aa)(int cx, int cy, int r, int thickness, uint32_t c);   /* circle outline, thickness pixels, inside radius r */
+    void     (*rrect)(int x, int y, int w, int h, int radius, int thickness, uint32_t c); /* rounded rectangle; thickness 0 = filled */
+    void     (*line_aa)(int x0, int y0, int x1, int y1, uint32_t c); /* 1 pixel wide smooth line */
 };
 
 /* Every app defines exactly one entry point with this macro. */

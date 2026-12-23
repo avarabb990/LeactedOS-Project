@@ -201,6 +201,10 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * Faster desktop: the memory copy/fill routines use `rep movs/stos`.
 * Release files: `releases/leacteos-v31-pinecone.bin` and `releases/leacteos-v31-pinecone.iso`. Build details: `sdk/alpinevm/build.sh`, `vm/alpine-riscv/README.md`.
 
+## Unreleased (after v31): smooth shapes
+* App API 7 adds anti-aliased drawing: `circle_aa`, `ring_aa`, `rrect` (rounded rectangle, filled or outline) and `line_aa`. Edge pixels are blended with the background; only edge pixels are computed, the inside uses the fast fill. Kernel helpers: `fill_circle_aa`, `ring_circle_aa`, `rrect_aa`, `line_aa`, and `aa_alpha` for translucent shapes (for the planned LModern theme).
+* The radio buttons and the Unity circles now use smooth circles. `isqrt` is now fast (it was a linear loop).
+
 
 ## New website Windows XP themed
 * the website is powered By Github Pages

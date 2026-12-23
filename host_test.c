@@ -1536,6 +1536,57 @@ int main(void) {
     { struct fatvol v; struct dent e; u32 p; char n[44]; assert(fat_mount(3, &v) && !fat_path_parent(&v, "ALPINE/KERNEL.IMG", &p, n, &e) && !fat_path_parent(&v, "ALPINE", &p, n, &e)); u32 fr = fat_free_bytes(&v); assert(fr > 0); }
     close_app(A_ALPINST);
     }
+
+    /* smooth shapes: coverage sums, symmetry, no drawing outside, crash fuzz */
+    {
+        clip_reset();
+        #define AA_CLEAR() rect(0, 0, 200, 200, 0)
+        #define AA_SUM(x0,y0,x1,y1) ({ double sm = 0; for (int yy_ = (y0); yy_ < (y1); yy_++) for (int xx_ = (x0); xx_ < (x1); xx_++) sm += (back[yy_ * W + xx_] & 255) / 255.0; sm; })
+        AA_CLEAR(); fill_circle_aa(50, 50, 10, 0xFFFFFF);
+        double ar = AA_SUM(30, 30, 71, 71), want = 3.14159265 * 10.5 * 10.5;
+        assert(ar > want * 0.97 && ar < want * 1.03);
+        assert((back[50 * W + 50] & 255) == 255 && (back[50 * W + 62] & 255) == 0 && (back[39 * W + 50] & 255) == 0);
+        int mid = 0;
+        for (int b = -12; b <= 12; b++) for (int a = -12; a <= 12; a++) {
+            u32 v = back[(50 + b) * W + 50 + a] & 255;
+            assert(v == (back[(50 + b) * W + 50 - a] & 255) && v == (back[(50 - b) * W + 50 + a] & 255) && v == (back[(50 + a) * W + 50 + b] & 255));
+            if (v > 0 && v < 255) mid++;
+        }
+        assert(mid > 20);                                                   /* the edge really is smooth */
+        AA_CLEAR(); ring_circle_aa(50, 50, 10, 3, 0xFFFFFF);
+        ar = AA_SUM(30, 30, 71, 71); want = 3.14159265 * (10.5 * 10.5 - 7.5 * 7.5);
+        assert(ar > want * 0.95 && ar < want * 1.05 && (back[50 * W + 50] & 255) == 0 && (back[50 * W + 59] & 255) == 255);
+        AA_CLEAR(); rrect_aa(20, 20, 40, 24, 8, 0, 0xFFFFFF);
+        ar = AA_SUM(10, 10, 80, 60); want = 40 * 24 - (4 - 3.14159265) * 64;
+        assert(ar > want * 0.98 && ar < want * 1.02 && (back[20 * W + 20] & 255) == 0 && (back[32 * W + 40] & 255) == 255 && (back[43 * W + 59] & 255) == 0);
+        AA_CLEAR(); rrect_aa(20, 20, 40, 24, 0, 0, 0xFFFFFF); assert(AA_SUM(10, 10, 80, 60) == 40 * 24);
+        AA_CLEAR(); rrect_aa(20, 20, 40, 24, 8, 2, 0xFFFFFF);
+        ar = AA_SUM(10, 10, 80, 60); want = 40 * 24 - (4 - 3.14159265) * 64 - (36 * 20 - (4 - 3.14159265) * 36);
+        assert(ar > want * 0.93 && ar < want * 1.07 && (back[32 * W + 40] & 255) == 0 && (back[32 * W + 20] & 255) == 255 && (back[20 * W + 40] & 255) == 255);
+        AA_CLEAR(); line_aa(10, 10, 70, 10, 0xFFFFFF); assert(AA_SUM(0, 0, 100, 100) == 61 && (back[10 * W + 40] & 255) == 255);
+        AA_CLEAR(); line_aa(10, 10, 60, 40, 0xFFFFFF); ar = AA_SUM(0, 0, 100, 100); assert(ar > 50 && ar < 62);   /* ~ 50 steps along the long axis */
+        clip_set(40, 40, 20, 20); AA_CLEAR(); rrect_aa(0, 0, 100, 100, 20, 0, 0xFFFFFF); fill_circle_aa(50, 50, 30, 0xFFFFFF); clip_reset();
+        assert((back[30 * W + 30] & 255) == 0 && (back[50 * W + 50] & 255) == 255);                           /* the clip is respected */
+        u32 sd = 12345;
+        for (int n = 0; n < 4000; n++) {                                     /* random and extreme parameters must never crash (ASAN) */
+            #define RN() (sd = sd * 1664525u + 1013904223u, (int)(sd >> 8) % 400 - 100)
+            int a = RN(), b = RN(), c = RN(), d = RN(), e = RN(), f = RN();
+            clip_set(RN() + 100, RN() + 100, 300, 300);
+            if (n & 1) rrect_aa(a, b, c, d, e % 60, f % 30, 0xFFFFFF); else { ring_circle_aa(a, b, c % 120, d % 30, 0x808080); fill_circle_aa(a, b, c % 150, 0x808080); line_aa(a, b, c, d, 0x808080); }
+            clip_reset();
+        }
+        AA_CLEAR(); aa_alpha = 128; fill_circle_aa(50, 50, 10, 0xFFFFFF); aa_alpha = 255;
+        assert((back[50 * W + 50] & 255) >= 127 && (back[50 * W + 50] & 255) <= 129);                        /* half transparent */
+        rect(0, 0, W, H, RGB(236, 233, 216));                              /* a picture of the shapes, drawn 1:1 */
+        for (int i = 0; i < 8; i++) fill_circle_aa(20 + i * 14, 20, i + 2 > 9 ? 9 : i + 2, RGB(49, 106, 197));
+        for (int i = 0; i < 8; i++) fill_circle(20 + i * 14, 50, i + 2 > 9 ? 9 : i + 2, RGB(49, 106, 197));     /* the old pixel circles, for comparison */
+        ring_circle_aa(40, 100, 24, 1, 0); ring_circle_aa(100, 100, 24, 3, RGB(200, 60, 40)); fill_circle_aa(160, 100, 24, RGB(60, 150, 70));
+        rrect_aa(10, 140, 120, 40, 12, 0, RGB(49, 106, 197)); rrect_aa(140, 140, 120, 40, 12, 2, RGB(49, 106, 197)); rrect_aa(270, 140, 90, 40, 20, 0, RGB(110, 108, 100));
+        aa_alpha = 120; rrect_aa(180, 90, 100, 36, 10, 0, RGB(0, 0, 0)); aa_alpha = 255;
+        line_aa(10, 200, 200, 230, 0); line_aa(10, 230, 200, 205, RGB(200, 60, 40)); line(210, 200, 400, 230, 0);
+        ppm("t42_smooth_shapes.ppm");
+        AA_CLEAR();
+    }
     printf("ALL HOST TESTS PASSED\n");
     return 0;
 }
