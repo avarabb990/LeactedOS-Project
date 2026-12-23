@@ -96,6 +96,7 @@ open(os.path.join(out, "bigfat.img"), "wb").write(mkfat.build(16, {"GAME.WAD": g
 # Alpine installer test: a source drive with the pack, an empty big drive, a nearly full small drive
 apk = prng(300000, 21); ard = prng(70001, 22)
 open(os.path.join(out, "alp_kernel.bin"), "wb").write(apk); open(os.path.join(out, "alp_initrd.bin"), "wb").write(ard)
-open(os.path.join(out, "alpsrc.img"), "wb").write(mkfat.build(16, {"ALPINE": {"KERNEL.IMG": apk, "INITRD.CPI": ard}, "KEEP.TXT": b"mine\n"}))
+aapp = prng(5000, 24); open(os.path.join(out, "alp_app.bin"), "wb").write(aapp)
+open(os.path.join(out, "alpsrc.img"), "wb").write(mkfat.build(16, {"ALPINE": {"KERNEL.IMG": apk, "INITRD.CPI": ard, "ALPINEVM.LAPP": aapp}, "KEEP.TXT": b"mine\n"}))
 open(os.path.join(out, "alpdst.img"), "wb").write(mkfat.build(32, {"KEEP.TXT": b"user data\n"}))
 open(os.path.join(out, "alptiny.img"), "wb").write(mkfat.build(12, {"FILL.BIN": prng(1800000, 23)}))

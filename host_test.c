@@ -1522,7 +1522,7 @@ int main(void) {
     free(fakedisk[3]); fakedisk[3] = loadimg("tests/out/alptiny.img", &fakesect[3]); drv[3].sectors = fakesect[3]; drive_probe(3);
     assert(drv[1].type == DT_FAT && drv[2].type == DT_FAT && drv[3].type == DT_FAT);
     open_app(A_ALPINST);
-    assert(ai_src == 1 && ai_total == 370001 && ai_has[1] && !ai_has[2]);
+    assert(ai_src == 1 && ai_total == 375001 && ai_has[1] && !ai_has[2]);
     assert(!ai_can(0) && !ai_can(1) && ai_can(2) && !ai_can(3));            /* blank non-FAT, already has it, big enough, nearly full */
     int rx = 20, rows[4] = { 108 + 4, 108 + 18 + 4, 108 + 36 + 4, 108 + 54 + 4 };
     alpinst_click(rx, rows[3]); assert(ai_sel < 0);                          /* the tiny drive can not be picked */
@@ -1543,7 +1543,11 @@ int main(void) {
       assert(fat_path_parent(&v, "ALPINE/INITRD.CPI", &p, n, &e) && e.size == 70001);
       assert(fat_read_file(&v, e.cluster, e.size, buf, 70001) == 70001);
       f = fopen("tests/out/alp_initrd.bin", "rb"); ref = malloc(70001); assert(fread(ref, 1, 70001, f) == 70001); fclose(f);
-      assert(!memcmp(buf, ref, 70001)); free(ref); free(buf);
+      assert(!memcmp(buf, ref, 70001)); free(ref);
+      assert(fat_path_parent(&v, "ALPINE/ALPINEVM.LAPP", &p, n, &e) && e.size == 5000);     /* the app comes along */
+      assert(fat_read_file(&v, e.cluster, e.size, buf, 5000) == 5000);
+      f = fopen("tests/out/alp_app.bin", "rb"); ref = malloc(5000); assert(fread(ref, 1, 5000, f) == 5000); fclose(f);
+      assert(!memcmp(buf, ref, 5000)); free(ref); free(buf);
       assert(fat_path_parent(&v, "KEEP.TXT", &p, n, &e) && e.size == 10); }   /* user data untouched */
     /* the app storage API follows ALPINE/ to the first drive holding it (drive 1 here), other paths to the first FAT drive */
     { u32 sz; int dir; assert(x_storage_info("ALPINE/KERNEL.IMG", &sz, &dir) == 0 && sz == 300000); }
@@ -1553,6 +1557,11 @@ int main(void) {
     ai_scan(); ai_sel = 3; ai_free[3] = 1u << 30; ai_begin(); assert(ai_state == AI_RUN); for (int g = 0; g < 4000 && ai_state == AI_RUN; g++) ai_tick(); assert(ai_state == AI_FAIL);
     { struct fatvol v; struct dent e; u32 p; char n[44]; assert(fat_mount(3, &v) && !fat_path_parent(&v, "ALPINE/KERNEL.IMG", &p, n, &e) && !fat_path_parent(&v, "ALPINE", &p, n, &e)); u32 fr = fat_free_bytes(&v); assert(fr > 0); }
     close_app(A_ALPINST);
+    /* Start > LeactedOS Alpine: the pack here holds no real app (random bytes): a message, no crash; with no Alpine files it opens the installer */
+    desk_msg[0] = 0; alpine_launch(); assert(desk_msg[0] && !wins[A_ALPINST].open);
+    { u8 keep0[1]; (void)keep0; free(fakedisk[1]); fakedisk[1] = loadimg("tests/out/alpdst.img", &fakesect[1]); drv[1].sectors = fakesect[1]; drive_probe(1);
+      free(fakedisk[2]); fakedisk[2] = loadimg("tests/out/alptiny.img", &fakesect[2]); drv[2].sectors = fakesect[2]; drive_probe(2);
+      alpine_launch(); assert(wins[A_ALPINST].open); close_app(A_ALPINST); }
     }
 
     /* smooth shapes: coverage sums, symmetry, no drawing outside, crash fuzz */

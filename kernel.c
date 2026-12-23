@@ -5286,8 +5286,9 @@ static void settings_click(int rx, int ry) {
 enum { AI_PICK, AI_CONFIRM, AI_RUN, AI_DONE, AI_FAIL };
 static int ai_state, ai_sel = -1, ai_src = -1;
 static struct fatvol ai_srcv, ai_dv;
-static struct dent ai_sf[2];
-static char ai_nm[2][12];
+static struct dent ai_sf[3];
+static char ai_nm[3][16];
+static int ai_nf = 2;                            /* KERNEL.IMG, INITRD.*, and ALPINEVM.LAPP when the pack has it */
 static const char *ai_err = "";
 static u32 ai_free[N_DRIVES];                    /* free bytes (clusters x size), per FAT drive */
 static int ai_has[N_DRIVES];                     /* the drive already has ALPINE/KERNEL.IMG */
@@ -5310,7 +5311,7 @@ static u32 fat_free_bytes(const struct fatvol *v) {            /* free space, co
 }
 static u32 ai_need_for(const struct fatvol *v) {            /* bytes of whole clusters the install needs on drive v (files + the folder) */
     u32 csz = v->spc * 512, n = csz;
-    for (int i = 0; i < 2; i++) n += (ai_sf[i].size + csz - 1) / csz * csz;
+    for (int i = 0; i < ai_nf; i++) n += (ai_sf[i].size + csz - 1) / csz * csz;
     return n;
 }
 static void ai_scan(void) {
@@ -5326,8 +5327,10 @@ static void ai_scan(void) {
         struct dent k = e, r; const char *rn = "ALPINE/INITRD.CPI"; const char *nm = "INITRD.CPI";
         if (!fat_path_parent(&v, rn, &p, n, &r) || r.isdir) { rn = "ALPINE/INITRD.GZ"; nm = "INITRD.GZ"; if (!fat_path_parent(&v, rn, &p, n, &r) || r.isdir) continue; }
         ai_src = d; ai_srcv = v; ai_sf[0] = k; ai_sf[1] = r;
-        kstrcpy(ai_nm[0], "KERNEL.IMG", 12); kstrcpy(ai_nm[1], nm, 12);
-        ai_total = k.size + r.size;
+        kstrcpy(ai_nm[0], "KERNEL.IMG", 16); kstrcpy(ai_nm[1], nm, 16);
+        ai_total = k.size + r.size; ai_nf = 2;
+        struct dent a3;
+        if (fat_path_parent(&v, "ALPINE/ALPINEVM.LAPP", &p, n, &a3) && !a3.isdir) { ai_sf[2] = a3; kstrcpy(ai_nm[2], "ALPINEVM.LAPP", 16); ai_nf = 3; ai_total += a3.size; }
     }
     ai_state = AI_PICK; ai_err = "";
 }
@@ -5358,7 +5361,7 @@ static void ai_begin(void) {
 }
 static void ai_tick(void) {            /* one slice of the copy per frame, so the desktop stays alive */
     if (ai_state != AI_RUN) return;
-    if (ai_f >= 2) { ai_state = AI_DONE; return; }
+    if (ai_f >= ai_nf) { ai_state = AI_DONE; return; }
     const struct dent *s = &ai_sf[ai_f];
     u32 dcsz = ai_dv.spc * 512;
     if (!ai_started) {
@@ -5443,7 +5446,7 @@ static void alpinst_draw(int x, int y, int w, int h) {
         ksnprintf(b, sizeof b, "%u%%", pct); draw_str_c(x + w / 2, by + 4, b, pct > 50 ? C_LIGHT : C_TEXT);
         button(x + 8, by + 24, 90, 22, "Cancel", 0);
     } else {
-        draw_str(x + 8, by - 14, "Done! Start LeactedOS Alpine from the menu.", RGB(0, 120, 0));
+        draw_str(x + 8, by - 14, "Done! Start > LeactedOS Alpine.", RGB(0, 120, 0));
         draw_str(x + 8, by + 4, "(Needs 256 MB of RAM: QEMU -m 256.)", C_DARK);
         button(x + 8, by + 24, 90, 22, "Close", 0);
     }
@@ -6038,7 +6041,7 @@ static int start_open;
 #define SM_W 200
 #define SM_ITEM 24
 #define SM_HEAD 30
-#define SM_N (N_PIN + 4)
+#define SM_N (N_PIN + 5)
 #define SM_H (SM_HEAD + SM_N * SM_ITEM + 6)
 
 static void theme_apply(int id) {
@@ -6525,11 +6528,11 @@ static void startmenu_lmodern(void) {
     rect(sm_x + 10, sm_y + SM_HEAD - 3, SM_W - 20, 1, RGB(226, 229, 233));
     for (int i = 0; i < SM_N; i++) {
         int iy = sm_y + SM_HEAD + i * SM_ITEM;
-        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "Restart" : "Shut Down";
-        if (i == N_PIN + 2) rect(sm_x + 10, iy - 1, SM_W - 20, 1, RGB(226, 229, 233));
+        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "LeactedOS Alpine" : i == N_PIN + 3 ? "Restart" : "Shut Down";
+        if (i == N_PIN + 3) rect(sm_x + 10, iy - 1, SM_W - 20, 1, RGB(226, 229, 233));
         int hot = inrect(mx, my, sm_x, iy, SM_W, SM_ITEM);
         if (hot) rrect_aa(sm_x + 4, iy + 1, SM_W - 8, SM_ITEM - 2, 6, 0, th->menu_hl);
-        u32 ic = i < N_PIN ? bc[i] : i == N_PIN ? RGB(150, 70, 200) : i == N_PIN + 1 ? RGB(240, 140, 30) : i == N_PIN + 2 ? RGB(90, 160, 220) : RGB(210, 70, 60);
+        u32 ic = i < N_PIN ? bc[i] : i == N_PIN ? RGB(150, 70, 200) : i == N_PIN + 1 ? RGB(240, 140, 30) : i == N_PIN + 2 ? RGB(13, 89, 127) : i == N_PIN + 3 ? RGB(90, 160, 220) : RGB(210, 70, 60);
         fill_circle_aa(sm_x + 20, iy + SM_ITEM / 2, 5, ic);
         draw_str(sm_x + 34, iy + 8, t, hot ? th->menu_hl_fg : th->menu_fg);
     }
@@ -6545,13 +6548,14 @@ static void draw_startmenu(void) {
                                     RGB(40, 100, 220), RGB(80, 160, 80), RGB(140, 146, 160), RGB(60, 170, 70), RGB(90, 100, 120), RGB(40, 110, 220) };
     for (int i = 0; i < SM_N; i++) {
         int iy = sm_y + SM_HEAD + i * SM_ITEM;
-        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "Restart" : "Shut Down";
-        if (i == N_PIN + 2) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
+        const char *t = i < N_PIN ? app_names[i] : i == N_PIN ? "Sound" : i == N_PIN + 1 ? "App Store" : i == N_PIN + 2 ? "LeactedOS Alpine" : i == N_PIN + 3 ? "Restart" : "Shut Down";
+        if (i == N_PIN + 3) rect(sm_x + 8, iy - 1, SM_W - 16, 1, th->menu_edge);
         int hot = inrect(mx, my, sm_x, iy, SM_W, SM_ITEM);
         if (hot) rect(sm_x + 2, iy, SM_W - 4, SM_ITEM, th->menu_hl);
         if (i < N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, bc[i]); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         else if (i == N_PIN) { rect(sm_x + 10, iy + 7, 10, 10, RGB(150, 70, 200)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         else if (i == N_PIN + 1) { rect(sm_x + 10, iy + 7, 10, 10, RGB(240, 140, 30)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
+        else if (i == N_PIN + 2) { rect(sm_x + 10, iy + 7, 10, 10, RGB(13, 89, 127)); frame(sm_x + 10, iy + 7, 10, 10, C_DARK); }
         draw_str(sm_x + 34, iy + 8, t, hot ? th->menu_hl_fg : th->menu_fg);
     }
 }
@@ -6572,11 +6576,32 @@ static void draw_cursor(void) {
 /* --------------------------- events -------------------------------- */
 static int drag_app = -1, drag_dx, drag_dy, press_app = -1;
 
+/* Start > LeactedOS Alpine: runs ALPINEVM.LAPP from the ALPINE folder of the drive that holds the Alpine files (the installer copies it
+ * there), or from the top folder of LeactedFS / any FAT drive. With no Alpine files at all it opens the installer. */
+static void alpine_launch(void) {
+    struct fatvol v; struct dent e; u32 p; char n[44]; struct fref f;
+    memset(&f, 0, sizeof f);
+    if (!fat_alpine_volume(&v)) { desk_flash("No Alpine files yet: installing..."); open_app(A_ALPINST); return; }
+    if (fat_path_parent(&v, "ALPINE/ALPINEVM.LAPP", &p, n, &e) && !e.isdir) { f.kind = 2; f.drive = v.drive; f.cluster = e.cluster; f.size = e.size; }
+    else {
+        int i = fs_find("ALPINEVM.LAPP");
+        if (i >= 0 && !fs_isdir(i)) { f.kind = 1; f.cluster = (u32)i; f.size = fsdir[i].size; }
+        for (int d = 0; !f.kind && d < N_DRIVES; d++) {
+            struct fatvol w;
+            if (drv[d].present && drv[d].type == DT_FAT && fat_mount(d, &w) && fat_find_entry(&w, 0, "ALPINEVM.LAPP", &e) && !e.isdir) { f.kind = 2; f.drive = d; f.cluster = e.cluster; f.size = e.size; }
+        }
+    }
+    if (!f.kind) { desk_flash("ALPINEVM.LAPP not found (put it in the ALPINE folder)"); return; }
+    kstrcpy(f.name, "ALPINEVM.LAPP", sizeof f.name);
+    const char *err = lapp_run_fref(&f);
+    if (err) desk_flash(err);
+}
 static void start_item(int i) {
     if (i < N_PIN) open_app(i);
     else if (i == N_PIN) open_app(A_SOUND);
     else if (i == N_PIN + 1) open_app(A_STORE);
-    else if (i == N_PIN + 2) reboot_now();
+    else if (i == N_PIN + 2) alpine_launch();
+    else if (i == N_PIN + 3) reboot_now();
     else power_off();
 }
 static void toggle_app(int a) {

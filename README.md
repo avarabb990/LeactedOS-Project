@@ -207,6 +207,7 @@ From v26 every release has a **codename** next to its number: v26 is **"Mousey"*
 * The radio buttons and the Unity circles now use smooth circles. `isqrt` is now fast (it was a linear loop).
 * Release files: `releases/leacteos-v31.1-modern.bin` and `releases/leacteos-v31.1-modern.iso`.
 
+* **Unreleased:** Start menu > "LeactedOS Alpine" runs `ALPINE/ALPINEVM.LAPP` (or `ALPINEVM.LAPP` in the top folder of LeactedFS or a FAT drive); with no Alpine files it opens the installer. The installer now copies `ALPINEVM.LAPP` too when the pack has it.
 
 ## New website Windows XP themed
 * the website is powered By Github Pages
