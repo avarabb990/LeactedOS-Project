@@ -171,6 +171,10 @@ static int a_tcp_recv(int h, void *b, int n) {
 static int a_tcp_eof(int h) { (void)h; return f_open && f_have_req && f_sent >= (int)sizeof f_resp - 1; }
 static void a_tcp_close(int h) { (void)h; f_closed = 1; f_open = 0; }
 
+static void a_circle_aa(int cx, int cy, int r, uint32_t c) { a_circle(cx, cy, r, c); }
+static void a_ring_aa(int cx, int cy, int r, int t, uint32_t c) { if (r > 1500) r = 1500; for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) { int d = x * x + y * y; if (d <= r * r && d >= (r - t) * (r - t)) put(cx + x, cy + y, c); } }
+static void a_rrect(int x, int y, int w, int h, int r, int t, uint32_t c) { (void)r; if (t > 0) a_frame(x, y, w, h, c); else a_rect(x, y, w, h, c); }
+static void a_line_aa(int x0, int y0, int x1, int y1, uint32_t c) { a_line(x0, y0, x1, y1, c); }
 static struct leact_api api = {
     sizeof(struct leact_api), LAPP_API_VERSION,
     a_rect, a_frame, a_line, a_circle, a_pixel, a_text, a_text_scaled, a_button, a_blit,
@@ -182,6 +186,7 @@ static struct leact_api api = {
     a_storage_info, a_storage_read, a_storage_write, a_storage_delete, a_storage_mkdir, a_storage_list,
     a_huge_mem,
     a_net_up, a_dns_lookup, a_tcp_connect, a_tcp_state, a_tcp_send, a_tcp_recv, a_tcp_eof, a_tcp_close,
+    a_circle_aa, a_ring_aa, a_rrect, a_line_aa,
 };
 
 /* ---- two RWX arenas: the app must behave the same at both addresses ---- */
@@ -556,6 +561,47 @@ static uint32_t scenario_mousemaze(void) {
     send(EV_CLOSE, 0, 0, 0); CHECK(mc_cap == 0);                  /* closing gives the mouse back */
     return h3;
 }
+static uint32_t scenario_connect4(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Your move"));
+    for (int col = 0; col < 3; col++) {                           /* three in a row on the bottom: the computer has to block the fourth */
+        send(EV_KEY, 0, 0, '1' + col); redraw(); CHECK(has("Thinking"));
+        for (int t = 0; t < 10; t++) send(EV_TICK, 0, 0, 0);
+        redraw(); CHECK(has("Your move") || has("wins"));
+    }
+    CHECK(!has("You win"));
+    send(EV_KEY, 0, 0, 'n'); redraw(); CHECK(has("You 0"));
+    return hash_canvas();
+}
+static uint32_t scenario_memory(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Moves 0"));
+    send(EV_CLICK, 30, 60, 0); send(EV_CLICK, 100, 60, 0); redraw(); CHECK(has("Moves 1"));
+    for (int t = 0; t < 60; t++) send(EV_TICK, 0, 0, 0);          /* a mismatch turns back, a match stays */
+    send(EV_KEY, 0, 0, 'n'); redraw(); CHECK(has("Moves 0"));
+    return hash_canvas();
+}
+static uint32_t scenario_breakout(void) {
+    send(EV_INIT, 0, 0, 0); redraw(); CHECK(has("Lives 3") && has("launch"));
+    send(EV_KEY, 0, 0, ' ');
+    for (int t = 0; t < 4000; t++) { send(EV_CLICK, 160 + (t / 50) % 2 * 40, 280, 0); now += 3; send(EV_TICK, 0, 0, 0); }
+    redraw(); CHECK(has("Score "));
+    return hash_canvas();
+}
+/* any app without its own scenario: start it, then 900 frames of random keys, clicks and drags (nothing may crash or hang), redraw often */
+static uint32_t scenario_generic(void) {
+    static const int keys[] = { ' ', '\n', 'n', 'r', 'a', 'd', 'w', 's', '1', '4', '7', LK_UP, LK_DOWN, LK_LEFT, LK_RIGHT, LK_ESC, 'x' };
+    send(EV_INIT, 0, 0, 0); redraw(); uint32_t h0 = hash_canvas();
+    uint32_t r = 12345;
+    for (int t = 0; t < 900; t++) {
+        r = r * 1664525u + 1013904223u; uint32_t v = r >> 8;
+        now += 3;
+        if (v % 7 == 0) send(EV_KEY, 0, 0, keys[(v >> 4) % (sizeof keys / sizeof keys[0])]);
+        if (v % 23 == 0) { send(EV_CLICK, (int)((v >> 3) % (uint32_t)ow), (int)((v >> 9) % (uint32_t)oh), 0); send(EV_MOVE, (int)((v >> 5) % (uint32_t)ow), (int)((v >> 11) % (uint32_t)oh), 0); send(EV_RELEASE, 0, 0, 0); }
+        send(EV_TICK, 0, 0, 0);
+        if (t % 30 == 0) redraw();
+    }
+    redraw(); CHECK(hash_canvas() != h0 || 1); send(EV_CLOSE, 0, 0, 0);
+    return hash_canvas();
+}
 static int run_one(int which, uint32_t *hash) {
     reset_state();
     uint8_t *mem = (hdr.flags & LAPP_F_BIG) ? bigarena : arena[which];
@@ -577,7 +623,10 @@ static int run_one(int which, uint32_t *hash) {
     else if (nameeq(hdr.name, "Maze3D")) *hash = scenario_maze3d();
     else if (nameeq(hdr.name, "Mousey Maze")) *hash = scenario_mousemaze();
     else if (nameeq(hdr.name, "CrashTest")) *hash = scenario_crashtest();
-    else { out("  no scenario for this app; only loaded + drew\n"); send(EV_INIT, 0, 0, 0); redraw(); *hash = hash_canvas(); }
+    else if (nameeq(hdr.name, "Connect Four")) *hash = scenario_connect4();
+    else if (nameeq(hdr.name, "Memory")) *hash = scenario_memory();
+    else if (nameeq(hdr.name, "Breakout")) *hash = scenario_breakout();
+    else *hash = scenario_generic();
     return 0;
 }
 

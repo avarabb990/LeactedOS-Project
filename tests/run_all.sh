@@ -7,7 +7,7 @@ python3 tests/gen_images.py >/dev/null
 # 1. real compiled apps, executed as 32-bit code at two different addresses
 gcc -m32 -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -nostdlib -static \
     -Wl,-N -Wl,--no-warn-rwx-segments -o tests/run32 tests/run32.c
-for a in hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze l3dblocks; do ./tests/run32 sdk/out/$a.lapp tests/out/app_$a.ppm | tail -1; done
+for a in hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze l3dblocks breakout connect4 memory asteroids inputtest gfxtest bench; do ./tests/run32 sdk/out/$a.lapp tests/out/app_$a.ppm | tail -1; done
 for a in cube3d maze3d crashtest; do ./tests/run32 repo/pkg/$a.lapp tests/out/app_$a.ppm | tail -1; done
 # 1a00. ClassiCube port (optional: needs git access to GitHub the first time)
 if [ -n "$CLASSICUBE" ]; then sh sdk/classicube/build.sh && ./tests/run32 sdk/out/classicube.lapp | tail -2; fi

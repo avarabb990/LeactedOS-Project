@@ -2,7 +2,7 @@
 CC      = gcc
 CFLAGS  = -m32 -std=gnu11 -Os -Wall -Wextra -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
           -fno-builtin -fno-asynchronous-unwind-tables -fcf-protection=none -mno-sse -mno-mmx -nostdlib
-APPS    = hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze l3dblocks
+APPS    = hello snake doodle minesweeper tetris game2048 pong stopwatch mousemaze l3dblocks breakout connect4 memory asteroids inputtest gfxtest bench
 OUT     = out
 
 NAME_hello  = Hello
@@ -30,6 +30,24 @@ API_l3dblocks = 3
 BIG_l3dblocks = 1
 
 
+NAME_breakout = Breakout
+SIZE_breakout = 320x300
+API_breakout = 2
+NAME_connect4 = Connect Four
+SIZE_connect4 = 322x324
+NAME_memory = Memory
+SIZE_memory = 272x310
+NAME_asteroids = Asteroids
+SIZE_asteroids = 400x300
+API_asteroids = 2
+NAME_inputtest = Input Test
+SIZE_inputtest = 400x300
+API_inputtest = 3
+NAME_gfxtest = Display Test
+SIZE_gfxtest = 480x300
+API_gfxtest = 2
+NAME_bench = Benchmark
+SIZE_bench = 420x250
 
 all: $(APPS:%=$(OUT)/%.lapp)
 .SECONDARY:

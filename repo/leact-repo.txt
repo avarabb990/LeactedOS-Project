@@ -1,14 +1,21 @@
 LEACT-REPO 1
 # name|file|version|description
-crashtest|pkg/crashtest.lapp|1.0|Stress test - can freeze the OS, for testing only
+asteroids|pkg/asteroids.lapp|1.0|Asteroids with vector graphics (needs API 2)
+bench|pkg/bench.lapp|1.0|Benchmark: frame rate, integer, memory and drawing speed
+breakout|pkg/breakout.lapp|1.0|Breakout: bricks, paddle and ball, 3 lives (needs API 2)
 classicube|pkg/classicube.lapp|1.1|ClassiCube offline singleplayer with FAT saves and texture packs (needs LeactedOS API 4)
+connect4|pkg/connect4.lapp|1.0|Connect Four against the computer
+crashtest|pkg/crashtest.lapp|1.0|Stress test - can freeze the OS, for testing only
 cube3d|pkg/cube3d.lapp|1.0|Spinning 3D cube demo
-doom|pkg/doom.lapp|1.0|DOOM (needs a FAT drive and DOOM WAD)
 doodle|pkg/doodle.lapp|1.0|Simple drawing pad
+doom|pkg/doom.lapp|1.0|DOOM (needs a FAT drive and DOOM WAD)
 game2048|pkg/game2048.lapp|1.0|2048 sliding tile puzzle
+gfxtest|pkg/gfxtest.lapp|1.0|Display Test: colour bars, gradients, dead pixels, smooth shapes (needs API 2)
 hello|pkg/hello.lapp|1.0|Hello demo app
+inputtest|pkg/inputtest.lapp|1.0|Input Test: keys, scan codes, mouse and wheel (needs API 3)
 l3dblocks|pkg/l3dblocks.lapp|1.0|Block world, mouse look, break and place (Leacted3D, needs LeactedOS v26)
 maze3d|pkg/maze3d.lapp|1.0|First-person 3D maze demo
+memory|pkg/memory.lapp|1.0|Memory match: find the 8 pairs in few moves
 minesweeper|pkg/minesweeper.lapp|1.0|Minesweeper 9x9 with flags, chording and best time
 mousemaze|pkg/mousemaze.lapp|1.0|First-person maze with mouse look (needs LeactedOS v26)
 pong|pkg/pong.lapp|1.0|Pong against the computer, first to 7
