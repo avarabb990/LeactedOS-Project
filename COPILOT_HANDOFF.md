@@ -2,7 +2,10 @@
 
 You are continuing work on **LeactedOS XP**, a hobby operating system (freestanding 32-bit x86, one big `kernel.c`, apps in the `.lapp` format). The owner (avarabb990) tests on real QEMU. Read `README.md` and `BUILDING.md` first. Be careful, test everything, and do not break what already works.
 
-## Current state (v31.1 "Modern")
+## Current state (v31.2 "Arcade")
+* v31.2 adds Start menu > LeactedOS Alpine (`alpine_launch`, runs `ALPINE/ALPINEVM.LAPP`; the installer copies the app too) and 7 repo apps (`breakout`, `connect4`, `memory`, `asteroids`, `inputtest`, `gfxtest`, `bench`; sources in `sdk/apps/`, packages in `repo/pkg/`). Release files: `releases/leacteos-v31.2-arcade.bin` and `.iso`.
+
+## Previous state (v31.1 "Modern")
 * v31.1 adds app API 7 (smooth shapes: `circle_aa`, `ring_aa`, `rrect`, `line_aa`; kernel `aa_*` helpers) and the LModern theme (light XFCE-style top panel, floating dock, rounded windows; `TH_LMODERN`, `bar_lmodern`, `lm_window`). Release files: `releases/leacteos-v31.1-modern.bin` and `.iso`. Tested in real QEMU by the owner.
 
 ## Previous state (v31 "Pinecone")

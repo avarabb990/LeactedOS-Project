@@ -13,8 +13,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t i32;
-#define OS_VERSION  "v31.1"        /* every release has a number and a codename */
-#define OS_CODENAME "Modern"
+#define OS_VERSION  "v31.2"        /* every release has a number and a codename */
+#define OS_CODENAME "Arcade"
 typedef int16_t i16;
 typedef uint64_t u64;
 typedef int64_t i64;

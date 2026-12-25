@@ -75,10 +75,10 @@ h3{margin:0 0 6px;font-size:15px}
       <p class="big">Leacted<em>OS</em></p>
       <p>A hobby operating system built from scratch, growing from an unusable OS into a useful one. It has a desktop, a browser, networking, sound and a small app store.</p>
       <div class="cta">
-        <a class="btn go" id="download" href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.1-modern.iso">Download v31.1 "Modern" (.iso)</a>
+        <a class="btn go" id="download" href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.2-arcade.iso">Download v31.2 "Arcade" (.iso)</a>
         <a class="btn" href="https://github.com/avarabb990/LeactedOS-Project">View source on GitHub</a>
       </div>
-      <div class="meta">Latest version: v31.1 "Modern" &middot; Free and open source (MIT license)</div>
+      <div class="meta">Latest version: v31.2 "Arcade" &middot; Free and open source (MIT license)</div>
     </div>
     <div class="shot" role="img" aria-label="Screenshot placeholder"><div>Screenshot goes here<small>Add a PNG of the desktop and swap this box for an image</small></div></div>
   </div>
@@ -116,7 +116,8 @@ h3{margin:0 0 6px;font-size:15px}
     <table class="tbl">
       <thead><tr><th>Version</th><th>Notes</th><th>Download</th></tr></thead>
       <tbody>
-        <tr><td><b>v31.1 "Modern"</b><span class="new">Latest</span></td><td>LModern theme and smooth shapes</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.1-modern.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.1-modern.bin">.bin</a></td></tr>
+        <tr><td><b>v31.2 "Arcade"</b><span class="new">Latest</span></td><td>Alpine in the Start menu and 7 new apps</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.2-arcade.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.2-arcade.bin">.bin</a></td></tr>
+        <tr><td><b>v31.1 "Modern"</b></td><td>LModern theme and smooth shapes</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.1-modern.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31.1-modern.bin">.bin</a></td></tr>
         <tr><td><b>v31 "Pinecone"</b></td><td>LeactedOS Alpine: real Linux with apk, installer and networking</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31-pinecone.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v31-pinecone.bin">.bin</a></td></tr>
         <tr><td><b>v30 "Archive"</b></td><td>FAT storage and ClassiCube saves</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v30-archive.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v30-archive.bin">.bin</a></td></tr>
         <tr><td><b>v27 "Blocky"</b></td><td>Earlier release</td><td><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v27-blocky.iso">.iso</a><a href="https://github.com/avarabb990/LeactedOS-Project/raw/HEAD/releases/leacteos-v27-blocky.bin">.bin</a></td></tr>
@@ -143,12 +144,12 @@ h3{margin:0 0 6px;font-size:15px}
   <div class="body">
     <ol class="steps">
       <li>Install <a href="https://www.qemu.org/download/">QEMU</a>.</li>
-      <li>Download the v31.1 ISO above and put it in a <code>releases</code> folder.</li>
+      <li>Download the v31.2 ISO above and put it in a <code>releases</code> folder.</li>
       <li>Optional: make a 64 MB disk with <code>qemu-img create -f raw disk.img 64M</code> so you can install with the Installer app.</li>
       <li>Run this command:</li>
     </ol>
     <div class="cmd">
-      <pre id="cmd">qemu-system-i386 -cdrom releases/leacteos-v31.1-modern.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide</pre>
+      <pre id="cmd">qemu-system-i386 -cdrom releases/leacteos-v31.2-arcade.iso -boot d -m 256 -nic user,model=rtl8139 -drive file=disk.img,format=raw,if=ide</pre>
       <button class="btn" id="copy" type="button">Copy</button>
     </div>
     <div id="copied" aria-live="polite"></div>
